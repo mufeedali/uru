@@ -2,7 +2,7 @@
 set -euxo pipefail
 
 # Fedora 44 base, hardware/gaming dependencies, Wayland/Mechanix runtime
-# libraries, multimedia codecs, and Flatpak/Bazaar (KDE-free).
+# libraries, multimedia codecs, and Flatpak/Bazaar.
 
 excludes=(
     plymouth
@@ -103,15 +103,10 @@ desktop_pkgs=(
     greetd
     seatd
 
-    # Session, keyring & portals
+    # Session, keyring & portals (oo7 is built natively in packages/oo7/)
     dbus-broker
     dbus-x11
     desktop-file-utils
-    git-credential-oo7
-    oo7-cli
-    oo7-daemon
-    oo7-portal
-    pam_oo7
     xdg-desktop-portal
     xdg-desktop-portal-gtk
     xdg-desktop-portal-wlr

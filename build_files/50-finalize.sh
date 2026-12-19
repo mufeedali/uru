@@ -57,8 +57,7 @@ for required in \
     fuse-libs \
     sdl2-compat \
     greetd \
-    oo7-daemon \
-    oo7-portal \
+    oo7 \
     mechanix-compositor \
     mechanix-launcher \
     mechanix-session \

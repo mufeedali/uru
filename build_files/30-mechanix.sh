@@ -2,7 +2,7 @@
 set -euxo pipefail
 
 # ---------------------------------------------------------------------------
-# 1. Uru's native Fedora 44 Mechanix core stages (built from pinned dev/main)
+# 1. Uru's native Fedora 44 Mechanix & oo7 stages
 # ---------------------------------------------------------------------------
 dnf5 -y install --setopt=install_weak_deps=False \
     /packages/mechanix-comp/*.rpm \
@@ -10,7 +10,8 @@ dnf5 -y install --setopt=install_weak_deps=False \
     /packages/mechanix-session/*.rpm \
     /packages/mxbrightnessd/*.rpm \
     /packages/mxconfig/*.rpm \
-    /packages/mxpowerd/*.rpm
+    /packages/mxpowerd/*.rpm \
+    /packages/oo7/*.rpm
 
 mxpin_stat=$(stat -c '%U:%G %a' /usr/libexec/mechanix/mxpin)
 if [[ "${mxpin_stat}" != "mxpin:root 4555" ]]; then
@@ -61,6 +62,12 @@ for elf in \
     /usr/bin/mxconfig \
     /usr/bin/mxconfigd \
     /usr/bin/mxpowerd \
+    /usr/libexec/oo7-daemon \
+    /usr/libexec/oo7-daemon-login \
+    /usr/libexec/oo7-portal \
+    /usr/lib64/security/pam_oo7.so \
+    /usr/bin/oo7-cli \
+    /usr/bin/git-credential-oo7 \
     /usr/lib64/libflutter_engine.so \
     /usr/lib64/libflutter_elinux_wayland.so \
     /usr/share/mechanix/mechanix-settings/mechanix_settings; do

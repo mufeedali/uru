@@ -1,0 +1,87 @@
+name: oo7
+arch: "${PKG_ARCH}"
+platform: linux
+version: "${PKG_VERSION}"
+release: "${PKG_RELEASE}"
+section: utils
+priority: optional
+maintainer: "Mufeed Ali <me@mufeed.dev>"
+description: Secret Service daemon, portal, PAM module, CLI, and Git credential helper
+homepage: https://github.com/linux-credentials/oo7
+license: MIT
+
+provides:
+  - oo7-daemon
+  - oo7-portal
+  - xdg-desktop-portal-oo7
+  - pam_oo7
+  - oo7-cli
+  - git-credential-oo7
+
+contents:
+  - src: ./target/aarch64-unknown-linux-gnu/release/oo7-daemon
+    dst: /usr/libexec/oo7-daemon
+    file_info:
+      mode: 0755
+
+  - src: ./target/aarch64-unknown-linux-gnu/release/oo7-daemon-login
+    dst: /usr/libexec/oo7-daemon-login
+    file_info:
+      mode: 0755
+
+  - src: ./target/aarch64-unknown-linux-gnu/release/oo7-portal
+    dst: /usr/libexec/oo7-portal
+    file_info:
+      mode: 0755
+
+  - src: ./target/aarch64-unknown-linux-gnu/release/libpam_oo7.so
+    dst: /usr/lib64/security/pam_oo7.so
+    file_info:
+      mode: 0755
+
+  - src: ./target/aarch64-unknown-linux-gnu/release/oo7-cli
+    dst: /usr/bin/oo7-cli
+    file_info:
+      mode: 0755
+
+  - src: ./target/aarch64-unknown-linux-gnu/release/git-credential-oo7
+    dst: /usr/bin/git-credential-oo7
+    file_info:
+      mode: 0755
+
+  - src: ./_stage/oo7-daemon.service
+    dst: /usr/lib/systemd/user/oo7-daemon.service
+    file_info:
+      mode: 0644
+
+  - src: oo7-daemon.service
+    dst: /usr/lib/systemd/user/dbus-org.freedesktop.secrets.service
+    type: symlink
+
+  - src: ./_stage/oo7-portal.service
+    dst: /usr/lib/systemd/user/oo7-portal.service
+    file_info:
+      mode: 0644
+
+  - src: oo7-portal.service
+    dst: /usr/lib/systemd/user/dbus-org.freedesktop.impl.portal.desktop.oo7.service
+    type: symlink
+
+  - src: ./_stage/oo7-portal.desktop
+    dst: /usr/share/applications/oo7-portal.desktop
+    file_info:
+      mode: 0644
+
+  - src: ./_stage/oo7-portal.portal
+    dst: /usr/share/xdg-desktop-portal/portals/oo7-portal.portal
+    file_info:
+      mode: 0644
+
+  - src: ./_stage/org.freedesktop.impl.portal.desktop.oo7.service
+    dst: /usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.oo7.service
+    file_info:
+      mode: 0644
+
+  - src: ./_stage/locale/
+    dst: /usr/share/locale
+    type: tree

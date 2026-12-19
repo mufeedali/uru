@@ -36,6 +36,10 @@ if [[ "${BUILD:-rust}" == "rust" ]]; then
     cargo build --release --target aarch64-unknown-linux-gnu ${CARGO_ARGS:-}
 fi
 
+if [[ -f "/build/packages/${pkg}/post-build.sh" ]]; then
+    bash "/build/packages/${pkg}/post-build.sh" "${src}"
+fi
+
 export PKG_VERSION="${VERSION}"
 export PKG_RELEASE="1.git${COMMIT:0:7}.fc44"
 export PKG_ARCH="aarch64"

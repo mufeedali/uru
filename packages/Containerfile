@@ -116,3 +116,15 @@ RUN uru-build-pkg mechanix-launcher
 
 FROM scratch AS mechanix-launcher
 COPY --from=mechanix-launcher-build /rpms/ /
+
+# oo7 (Secret Service daemon, portal, PAM module, CLI, git credential helper)
+FROM rust-base AS oo7-build
+RUN dnf -y install \
+        gettext \
+        pam-devel \
+    && dnf -y clean all
+COPY oo7 /build/packages/oo7
+RUN uru-build-pkg oo7
+
+FROM scratch AS oo7
+COPY --from=oo7-build /rpms/ /

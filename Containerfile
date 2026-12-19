@@ -40,13 +40,14 @@ ARG ARMADA_SSC_REF
 ARG DTBLOADER_REF
 ARG UMTP_RESPONDER_REF
 
-# Uru's native Fedora 44 Mechanix OCI package stages (built by packages.yml).
+# Uru's native Fedora 44 OCI package stages (built by packages.yml).
 ARG MECHANIX_COMP_REF
 ARG MECHANIX_LAUNCHER_REF
 ARG MECHANIX_SESSION_REF
 ARG MXBRIGHTNESSD_REF
 ARG MXCONFIG_REF
 ARG MXPOWERD_REF
+ARG OO7_REF
 
 FROM ${STEAM_BOOTSTRAP_REF} AS steam-bootstrap
 FROM ${FEX_REF} AS fex
@@ -89,6 +90,7 @@ FROM ${MECHANIX_SESSION_REF} AS mechanix-session
 FROM ${MXBRIGHTNESSD_REF} AS mxbrightnessd
 FROM ${MXCONFIG_REF} AS mxconfig
 FROM ${MXPOWERD_REF} AS mxpowerd
+FROM ${OO7_REF} AS oo7
 
 FROM docker.io/library/node:22-slim AS decky-build
 WORKDIR /build/armada-control
@@ -166,6 +168,7 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=mxbrightnessd,source=/,target=/packages/mxbrightnessd \
     --mount=type=bind,from=mxconfig,source=/,target=/packages/mxconfig \
     --mount=type=bind,from=mxpowerd,source=/,target=/packages/mxpowerd \
+    --mount=type=bind,from=oo7,source=/,target=/packages/oo7 \
     --mount=type=cache,dst=/var/cache \
     --mount=type=cache,dst=/var/log \
     --mount=type=tmpfs,dst=/tmp \
