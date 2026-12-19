@@ -1,0 +1,49 @@
+# Uru (ഉരു)
+
+A distroless Fedora 44 `bootc` OS for the Retroid Pocket 6 built around [Mechanix](https://github.com/mecha-org) as its primary mobile/handheld shell, with ARM64 Steam/gamescope gaming support and small `chunkah` delta updates.
+
+> **LLM usage disclosure:** Much of this repository's build scripts, container definitions, CI workflows, and documentation was written and iterated with coding agents (LLMs), reviewed and validated against upstream sources.
+
+## What Uru ships
+
+- **Mechanix shell, greeter & daemons:** Uses `greetd` with autologin straight into `mechanix-session` (`mechanix-comp`, `mechanix-launcher`, `mxbrightnessd`, `mxpowerd`, `mxconfig` / `mxconfigd`) and `mechanix-greeter` on logout, with RP6 display orientation/scaling (`90`, `2.5`) and immediate power-key sleep configured out of the box.
+- **Mechanix apps & Flatpak:** Includes the Mechanix Flutter app suite alongside `bazaar` / Flathub for user applications and `distrobox` for development environments.
+- **Snapdragon hardware & gaming base:** Currently consumes pinned `armada-os/armada` prebuilt OCI package stages (kernel, Turnip/Mesa, FEX-Emu, gamescope, Steam, InputPlumber, OpenABL, sensors/RGB) through a single isolated build step ([`build_files/20-armada.sh`](build_files/20-armada.sh)) so hardware and gaming components can be replaced independently over time.
+- **Distroless & content-chunked:** Strips `dnf5` in the final image stage and repacks the rootfs with `chunkah` into separate `turnip`, `steam`, `proton`, `mechanix`, `mechanix-apps`, and `mechanix-browser` OCI layers so updates stay small.
+
+## Iterative testing (`systemd-sysext`)
+
+`/usr` remains read-only and backed by the immutable `bootc` deployment. [`scripts/sysext.sh`](scripts/sysext.sh) layers reversible `systemd-sysext` overlays pinned to the device's booted `IMAGE_VERSION`, so dev overlays survive reboots while testing and expire automatically on the next `bootc upgrade` (pass `--sticky` for `ID=_any`):
+
+- **Build and overlay a local Mechanix checkout** (uses the repo's own `Cross.toml` and `packaging/nfpm/nfpm.yaml`; pass `--no-build` if already compiled):
+  ```bash
+  just sysext-local armada@<rp6-ip> /path/to/mechanix-launcher
+  ```
+- **Overlay any `.rpm` or `<dir>/usr` staging tree:**
+  ```bash
+  just sysext-install armada@<rp6-ip> ./mxpowerd.rpm
+  ```
+- **Sync `uru/system_files/usr/`:**
+  ```bash
+  just sysext-sync armada@<rp6-ip>
+  ```
+- **Inspect or revert immediately to stock `/usr` (no reboot):**
+  ```bash
+  just sysext-status armada@<rp6-ip>
+  just sysext-clear armada@<rp6-ip>
+  ```
+- **Ephemeral scratch:** `sudo bootc usr-overlay` on the device remains available for quick one-off edits (wiped on reboot).
+
+## CI & builds
+
+All builds run natively on GitHub Actions `ubuntu-24.04-arm` runners:
+
+1. **`.github/workflows/packages.yml`** — builds changed Mechanix core RPMs into content-hashed OCI stages (`ghcr.io/<owner>/uru/pkg/<pkg>:<hash>`).
+2. **`.github/workflows/build.yml`** — assembles the `bootc` rootfs, runs `bootc container lint` and `chunkah` validation, and publishes `ghcr.io/<owner>/uru:testing`.
+3. **`.github/workflows/build-disk.yml`** — manual `workflow_dispatch` producing a flashable `uru-<version>.img.gz` SD image.
+
+## Roadmap
+
+- **Bring-up (current):** First ARM64 CI build and RP6 boot straight into `mechanix-session` (with one-tap switching to Steam Game Mode and `mechanix-greeter` on logout).
+- **RP6 polish:** Own kernel OCI stage carrying RP6 suspend/wake latency, touch resume, power-key abort, mic, and panel dimming patches, plus Cosign signing enforcement.
+- **Mechanix gaps:** Wire `mechanix-settings` Display/Power/Security tabs to `mxbrightnessd` / `mxpowerd` / `mxconfig` / `mxpin`, add `oo7` persistence to `mechanix-launcher`'s NetworkManager secret agent, polish `mechanix-files`, and add gamepad navigation across the shell and greeter.

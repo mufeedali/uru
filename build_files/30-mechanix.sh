@@ -1,0 +1,72 @@
+#!/bin/bash
+set -euxo pipefail
+
+# ---------------------------------------------------------------------------
+# 1. Uru's native Fedora 44 Mechanix core stages (built from pinned dev/main)
+# ---------------------------------------------------------------------------
+dnf5 -y install --setopt=install_weak_deps=False \
+    /packages/mechanix-comp/*.rpm \
+    /packages/mechanix-launcher/*.rpm \
+    /packages/mechanix-session/*.rpm \
+    /packages/mxbrightnessd/*.rpm \
+    /packages/mxconfig/*.rpm \
+    /packages/mxpowerd/*.rpm
+
+mxpin_stat=$(stat -c '%U:%G %a' /usr/libexec/mechanix/mxpin)
+if [[ "${mxpin_stat}" != "mxpin:root 4555" ]]; then
+    echo "ERROR: /usr/libexec/mechanix/mxpin expected 'mxpin:root 4555', got '${mxpin_stat}'" >&2
+    exit 1
+fi
+
+# ---------------------------------------------------------------------------
+# 2. Mechanix Flutter apps + shared engine from Mecha's Fedora 44 RPM channel
+#    Strict includepkgs allowlist (no priority=1) prevents Comet kernel,
+#    firmware, compositor, or legacy daemons (mxconf, mxsearch) from entering.
+# ---------------------------------------------------------------------------
+mechanix_apps=(
+    mechanix-flutter-engine
+    mechanix-flutter-engine-data
+    mechanix-settings
+    mechanix-files
+    mechanix-terminal
+    mechanix-calculator
+    mechanix-clock
+    mechanix-notes
+    mechanix-music
+    mechanix-browser
+)
+includepkgs=$(IFS=,; echo "${mechanix_apps[*]}")
+
+curl --retry 3 -fsSL -o /tmp/mecha-signing-key.asc https://pkg.mecha.so/keys/mecha-signing-key.asc
+rpm --import /tmp/mecha-signing-key.asc
+dnf5 -y install --setopt=install_weak_deps=False \
+    --repofrompath 'mecha-apps,https://pkg.mecha.so/repo/rpm/fedora-$releasever/canary/' \
+    --setopt=mecha-apps.gpgcheck=1 \
+    --setopt=mecha-apps.repo_gpgcheck=1 \
+    --setopt=mecha-apps.gpgkey=file:///tmp/mecha-signing-key.asc \
+    --setopt="mecha-apps.includepkgs=${includepkgs}" \
+    "${mechanix_apps[@]}"
+rm -f /tmp/mecha-signing-key.asc
+
+# ---------------------------------------------------------------------------
+# 3. Verify ELF dynamic linkage (nfpm RPMs do not auto-generate library Requires)
+# ---------------------------------------------------------------------------
+for elf in \
+    /usr/bin/mechanix-compositor \
+    /usr/bin/mechanix-launcher \
+    /usr/bin/mechanix-greeter \
+    /usr/libexec/mechanix/mxpin \
+    /usr/lib64/security/pam_mxpin.so \
+    /usr/bin/mxbrightnessd \
+    /usr/bin/mxconfig \
+    /usr/bin/mxconfigd \
+    /usr/bin/mxpowerd \
+    /usr/lib64/libflutter_engine.so \
+    /usr/lib64/libflutter_elinux_wayland.so \
+    /usr/share/mechanix/mechanix-settings/mechanix_settings; do
+    test -f "${elf}"
+    if ldd "${elf}" | grep -F 'not found'; then
+        echo "ERROR: unresolved shared library in ${elf}" >&2
+        exit 1
+    fi
+done

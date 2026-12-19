@@ -1,0 +1,118 @@
+# syntax=docker/dockerfile:1.7
+
+ARG BASE_IMAGE=registry.fedoraproject.org/fedora:44
+ARG NFPM_VERSION=2.49.2
+ARG NFPM_SHA256=c8fbda66464c76d0dff238ac6edbca5d818c14b333a10611f7dd9a492b7cefde
+
+FROM ${BASE_IMAGE} AS nfpm-base
+ARG NFPM_VERSION
+ARG NFPM_SHA256
+
+RUN dnf -y install \
+        ca-certificates \
+        curl \
+        findutils \
+        git \
+        jq \
+        tar \
+        which \
+        xz \
+    && dnf -y clean all \
+    && curl -fsSL -o /tmp/nfpm.tar.gz \
+        "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_arm64.tar.gz" \
+    && printf '%s  /tmp/nfpm.tar.gz\n' "${NFPM_SHA256}" | sha256sum -c - \
+    && tar -xzf /tmp/nfpm.tar.gz -C /usr/local/bin nfpm \
+    && chmod 0755 /usr/local/bin/nfpm \
+    && rm -f /tmp/nfpm.tar.gz \
+    && nfpm --version
+
+COPY build.sh /usr/local/bin/uru-build-pkg
+
+FROM nfpm-base AS rust-base
+RUN dnf -y install \
+        cargo \
+        gcc \
+        gcc-c++ \
+        pkgconf-pkg-config \
+        rust \
+        rust-std-static \
+    && dnf -y clean all \
+    && rustc --version \
+    && cargo --version
+
+# mechanix-session (noarch RPM; shell scripts, systemd user units, portals)
+FROM nfpm-base AS mechanix-session-build
+COPY mechanix-session /build/packages/mechanix-session
+RUN uru-build-pkg mechanix-session
+
+FROM scratch AS mechanix-session
+COPY --from=mechanix-session-build /rpms/ /
+
+# mxbrightnessd (backlight & ALS daemon)
+FROM rust-base AS mxbrightnessd-build
+COPY mxbrightnessd /build/packages/mxbrightnessd
+RUN uru-build-pkg mxbrightnessd
+
+FROM scratch AS mxbrightnessd
+COPY --from=mxbrightnessd-build /rpms/ /
+
+# mxpowerd (idle, power key, and suspend policy daemon)
+FROM rust-base AS mxpowerd-build
+COPY mxpowerd /build/packages/mxpowerd
+RUN uru-build-pkg mxpowerd
+
+FROM scratch AS mxpowerd
+COPY --from=mxpowerd-build /rpms/ /
+
+# mxconfig (typed TOML settings CLI and D-Bus daemon)
+FROM rust-base AS mxconfig-build
+COPY mxconfig /build/packages/mxconfig
+RUN uru-build-pkg mxconfig
+
+FROM scratch AS mxconfig
+COPY --from=mxconfig-build /rpms/ /
+
+# mechanix-comp (Wayland compositor; RPM name: mechanix-compositor)
+FROM rust-base AS mechanix-comp-build
+RUN dnf -y install \
+        clang \
+        cmake \
+        libdrm-devel \
+        libinput-devel \
+        libseat-devel \
+        libxkbcommon-devel \
+        mesa-libEGL-devel \
+        mesa-libGLES-devel \
+        mesa-libgbm-devel \
+        systemd-devel \
+        wayland-devel \
+    && dnf -y clean all
+COPY mechanix-comp /build/packages/mechanix-comp
+RUN uru-build-pkg mechanix-comp
+
+FROM scratch AS mechanix-comp
+COPY --from=mechanix-comp-build /rpms/ /
+
+# mechanix-launcher (shell UI, lockscreen, mxpin + pam_mxpin.so, greeter)
+FROM rust-base AS mechanix-launcher-build
+RUN dnf -y install \
+        clang \
+        clang-devel \
+        cmake \
+        dbus-devel \
+        hunspell-devel \
+        libdrm-devel \
+        libxkbcommon-devel \
+        mesa-libEGL-devel \
+        mesa-libGLES-devel \
+        mesa-libgbm-devel \
+        pam-devel \
+        pulseaudio-libs-devel \
+        systemd-devel \
+        wayland-devel \
+    && dnf -y clean all
+COPY mechanix-launcher /build/packages/mechanix-launcher
+RUN uru-build-pkg mechanix-launcher
+
+FROM scratch AS mechanix-launcher
+COPY --from=mechanix-launcher-build /rpms/ /

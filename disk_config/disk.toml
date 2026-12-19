@@ -1,0 +1,5 @@
+[[customizations.filesystem]]
+mountpoint = "/"
+# Enough room for the initial rootfs and first-boot expansion onto the target
+# storage via Armada's growpart / growfs units.
+minsize = "10 GiB"

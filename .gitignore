@@ -1,0 +1,16 @@
+# Fetched upstream Armada checkout and local build staging
+build/
+output/
+
+# Disk images and checksums
+*.img
+*.img.gz
+*.raw
+*.sha256
+
+# Python / editor / OS noise
+__pycache__/
+*.pyc
+.DS_Store
+*.swp
+*~

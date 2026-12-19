@@ -1,0 +1,10 @@
+[terminal]
+vt = "next"
+
+[initial_session]
+command = "/usr/bin/mechanix-session"
+user = "armada"
+
+[default_session]
+command = "/usr/bin/mechanix-greeter-session"
+user = "greetd"

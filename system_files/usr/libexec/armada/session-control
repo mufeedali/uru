@@ -1,0 +1,55 @@
+#!/usr/bin/bash
+# Update greetd's [initial_session] autologin target (and mechanix-greeter's
+# remembered session) and, for switch-* actions, restart greetd to switch
+# immediately without a greeter detour.
+set -euo pipefail
+
+GREETD_CONFIG=${URU_GREETD_CONFIG:-/etc/greetd/config.toml}
+GREETER_STATE=${URU_GREETER_STATE:-/var/lib/greetd/.local/state/mechanix-greeter/last-login}
+DEFAULT_USER=${URU_DEFAULT_USER:-armada}
+
+case "${1:-}" in
+    switch-desktop|default-desktop|default-boot)
+        session=mechanix
+        command="/usr/bin/mechanix-session"
+        ;;
+    switch-gamemode|default-gamemode)
+        session=gamescope-session-steam
+        command="/usr/bin/env XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=gamescope XDG_SESSION_DESKTOP=gamescope /usr/bin/gamescope-session-plus steam"
+        ;;
+    *)
+        echo "usage: $0 {switch-desktop|switch-gamemode|default-gamemode|default-desktop|default-boot}" >&2
+        exit 1
+        ;;
+esac
+
+install -d -m 0755 "$(dirname "${GREETD_CONFIG}")"
+tmp_cfg=$(mktemp "$(dirname "${GREETD_CONFIG}")/.config.toml.XXXXXX")
+cat > "${tmp_cfg}" <<EOF
+[terminal]
+vt = "next"
+
+[initial_session]
+command = "${command}"
+user = "${DEFAULT_USER}"
+
+[default_session]
+command = "/usr/bin/mechanix-greeter-session"
+user = "greetd"
+EOF
+chmod 0644 "${tmp_cfg}"
+mv -f "${tmp_cfg}" "${GREETD_CONFIG}"
+
+install -d -m 0755 -o greetd -g greetd "$(dirname "${GREETER_STATE}")"
+tmp_state=$(mktemp "$(dirname "${GREETER_STATE}")/.last-login.XXXXXX")
+printf 'account %s\nsession %s %s\n' "${DEFAULT_USER}" "${DEFAULT_USER}" "${session}" > "${tmp_state}"
+chown greetd:greetd "${tmp_state}"
+chmod 0644 "${tmp_state}"
+mv -f "${tmp_state}" "${GREETER_STATE}"
+
+if [[ "${1}" == default-* ]]; then
+    exit 0
+fi
+
+systemctl reset-failed greetd.service 2>/dev/null || true
+systemctl --no-block restart greetd.service

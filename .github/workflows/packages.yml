@@ -1,0 +1,140 @@
+---
+name: Packages
+
+# Builds Uru's native Fedora 44 Mechanix RPMs as content-hashed OCI package
+# stages (ghcr.io/<owner>/uru/pkg/<pkg>:<hash>), skipping unchanged packages.
+
+on:
+  workflow_call:
+    outputs:
+      build_args:
+        description: "PKG_REF=<image> lines for Uru's Mechanix package stages"
+        value: ${{ jobs.prepare.outputs.build_args }}
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  prepare:
+    name: Resolve Mechanix packages
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      matrix: ${{ steps.resolve.outputs.matrix }}
+      build_args: ${{ steps.resolve.outputs.build_args }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install skopeo
+        run: command -v skopeo >/dev/null || { sudo apt-get update && sudo apt-get install -y skopeo; }
+
+      - name: Resolve packages needing rebuild
+        id: resolve
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          owner="${{ github.repository_owner }}"
+          image_name="${{ github.event.repository.name }}"
+          repo="ghcr.io/${owner,,}/${image_name,,}/pkg"
+          echo "${GH_TOKEN}" | skopeo login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+          matrix='[]'
+          args=""
+          while read -r pkg hash; do
+            ref="${repo}/${pkg}:${hash}"
+            if skopeo inspect --raw "docker://${ref}" >/dev/null 2>&1; then
+              echo "::notice::${pkg} already built (${hash})"
+            else
+              echo "::notice::${pkg} needs building (${hash})"
+              matrix="$(jq -c --arg p "${pkg}" --arg h "${hash}" \
+                '. + [{package:$p, hash:$h}]' <<<"${matrix}")"
+            fi
+            var="$(printf '%s' "${pkg}" | tr '[:lower:]-' '[:upper:]_')_REF"
+            args="${args}${var}=${ref}"$'\n'
+          done < <(packages/package-hash.sh --all)
+
+          echo "matrix=${matrix}" >> "${GITHUB_OUTPUT}"
+          {
+            echo "build_args<<BUILD_ARGS_EOF"
+            printf '%s' "${args}"
+            echo "BUILD_ARGS_EOF"
+          } >> "${GITHUB_OUTPUT}"
+          echo "### Mechanix packages to build: $(jq length <<<"${matrix}")" >> "${GITHUB_STEP_SUMMARY}"
+          jq -r '.[] | "- \(.package) (`\(.hash)`)"' <<<"${matrix}" >> "${GITHUB_STEP_SUMMARY}"
+
+  build:
+    name: ${{ matrix.package }}
+    needs: prepare
+    if: needs.prepare.outputs.matrix != '[]'
+    runs-on: ubuntu-24.04-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install container tools
+        run: |
+          set -euxo pipefail
+          need=""
+          for t in buildah skopeo runc; do
+            command -v "$t" >/dev/null || need="$need $t"
+          done
+          [ -z "$need" ] || { sudo apt-get update && sudo apt-get install -y $need; }
+          mkdir -p ~/.config/containers
+          printf '[engine]\nruntime = "runc"\n' > ~/.config/containers/containers.conf
+
+      - name: Load toolchain pins
+        run: |
+          set -euo pipefail
+          source packages/toolchain.env
+          owner="${{ github.repository_owner }}"
+          image_name="${{ github.event.repository.name }}"
+          echo "BASE_IMAGE=${BASE_IMAGE}" >> "${GITHUB_ENV}"
+          echo "NFPM_VERSION=${NFPM_VERSION}" >> "${GITHUB_ENV}"
+          echo "NFPM_SHA256=${NFPM_SHA256}" >> "${GITHUB_ENV}"
+          echo "PKG_REPO=ghcr.io/${owner,,}/${image_name,,}/pkg" >> "${GITHUB_ENV}"
+          echo "CACHE_REPO=ghcr.io/${owner,,}/${image_name,,}/buildcache/${{ matrix.package }}" >> "${GITHUB_ENV}"
+
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | buildah login -u "${{ github.actor }}" --password-stdin ghcr.io
+
+      - name: Build and publish
+        env:
+          PACKAGE: ${{ matrix.package }}
+          HASH: ${{ matrix.hash }}
+        run: |
+          set -euxo pipefail
+          REF="${PKG_REPO}/${PACKAGE}:${HASH}"
+
+          buildah build \
+            -f packages/Containerfile \
+            --target "${PACKAGE}" \
+            --layers \
+            --cache-from "${CACHE_REPO}" \
+            --cache-to "${CACHE_REPO}" \
+            --build-arg "BASE_IMAGE=${BASE_IMAGE}" \
+            --build-arg "NFPM_VERSION=${NFPM_VERSION}" \
+            --build-arg "NFPM_SHA256=${NFPM_SHA256}" \
+            -t "${REF}" \
+            packages/
+
+          if skopeo inspect --raw "docker://${REF}" >/dev/null 2>&1; then
+            echo "::warning::${REF} already published, skipping push"
+          else
+            buildah push "${REF}"
+          fi
+          {
+            echo "### \`${PACKAGE}\` published"
+            echo '```'
+            echo "${REF}"
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"

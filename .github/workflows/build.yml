@@ -1,0 +1,246 @@
+---
+name: Build image
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+env:
+  BASE_IMAGE: "quay.io/fedora/fedora-bootc:44"
+  IMAGE_DESC: "Uru: a distroless Fedora 44 bootc OS for the Retroid Pocket 6 built around Mechanix"
+  IMAGE_NAME: "${{ github.event.repository.name }}"
+  IMAGE_REGISTRY: "ghcr.io/${{ github.repository_owner }}"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  packages:
+    name: Mechanix packages
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/packages.yml
+    secrets: inherit
+
+  build_push:
+    name: Container image
+    needs: packages
+    runs-on: ubuntu-24.04-arm
+    outputs:
+      tag: ${{ steps.channel.outputs.tag }}
+      digest: ${{ steps.push.outputs.digest }}
+      revision: ${{ steps.version.outputs.revision }}
+
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+
+    steps:
+      - name: Prepare environment
+        run: |
+          echo "IMAGE_REGISTRY=${IMAGE_REGISTRY,,}" >> "${GITHUB_ENV}"
+          echo "IMAGE_NAME=${IMAGE_NAME,,}" >> "${GITHUB_ENV}"
+
+      - name: Resolve publication tag
+        id: channel
+        env:
+          BUILD_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [[ "${BUILD_REF}" != refs/heads/* ]]; then
+            echo "::error::Select a branch to build."
+            exit 1
+          fi
+          branch="${BUILD_REF#refs/heads/}"
+          case "${branch}" in
+            main) tag=testing ;;
+            *)    tag="${branch}" ;;
+          esac
+          if ! [[ "${tag}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+            echo "::error::Branch cannot be used as a container tag."
+            exit 1
+          fi
+          echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
+
+      - name: Install container tools
+        run: |
+          set -euxo pipefail
+          need=""
+          for t in buildah jq skopeo; do
+            command -v "$t" >/dev/null || need="$need $t"
+          done
+          [ -z "$need" ] || { sudo apt-get update && sudo apt-get install -y $need; }
+
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Fetch pinned upstream Armada source
+        run: ./scripts/fetch-armada.sh
+
+      - name: Get image version
+        id: version
+        run: |
+          echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "${GITHUB_OUTPUT}"
+          echo "version=$(date -u +%Y%m%d).$(git rev-parse --short HEAD)" >> "${GITHUB_OUTPUT}"
+          echo "revision=$(git rev-parse HEAD)" >> "${GITHUB_OUTPUT}"
+
+      - name: Generate image metadata
+        uses: docker/metadata-action@v5
+        id: metadata
+        with:
+          tags: |
+            type=raw,value=${{ steps.channel.outputs.tag }}
+          labels: |
+            org.opencontainers.image.revision=${{ steps.version.outputs.revision }}
+            org.opencontainers.image.created=${{ steps.version.outputs.created }}
+            org.opencontainers.image.description=${{ env.IMAGE_DESC }}
+            org.opencontainers.image.documentation=https://raw.githubusercontent.com/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}/${{ steps.version.outputs.revision }}/README.md
+            org.opencontainers.image.licenses=GPL-2.0-or-later
+            org.opencontainers.image.source=https://github.com/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}/blob/${{ steps.version.outputs.revision }}/Containerfile
+            org.opencontainers.image.title=${{ env.IMAGE_NAME }}
+            org.opencontainers.image.url=https://github.com/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}/tree/${{ steps.version.outputs.revision }}
+            org.opencontainers.image.vendor=${{ github.repository_owner }}
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+            containers.bootc=1
+          sep-tags: " "
+          sep-annotations: " "
+
+      - name: Prepare Chunkah config
+        id: chunkah_config
+        env:
+          METADATA_JSON: ${{ steps.metadata.outputs.json }}
+        run: |
+          set -euo pipefail
+          base_digest=$(skopeo inspect --override-arch arm64 --format '{{.Digest}}' \
+            "docker://${BASE_IMAGE}")
+          base_image="${BASE_IMAGE%:*}@${base_digest}"
+          config=$(skopeo inspect --override-arch arm64 --config \
+            "docker://${base_image}" |
+            jq -c --argjson metadata "${METADATA_JSON}" '
+              .config |
+              .Labels = ((.Labels // {}) + ($metadata.labels // {})) |
+              del(.Labels["ostree.commit"]) |
+              del(.Labels["ostree.final-diffid"])')
+          printf '%s\n' "${config}" > "${RUNNER_TEMP}/chunkah-config.json"
+          echo "base_image=${base_image}" >> "${GITHUB_OUTPUT}"
+          echo "config=${config}" >> "${GITHUB_OUTPUT}"
+
+      - name: Resolve package refs
+        env:
+          MECHANIX_BUILD_ARGS: ${{ needs.packages.outputs.build_args }}
+        run: |
+          set -euo pipefail
+          {
+            ./scripts/resolve-armada-refs.sh --verify
+            printf '%s' "${MECHANIX_BUILD_ARGS}"
+          } > "${RUNNER_TEMP}/package-refs.env"
+
+          expected=$(grep -c '^ARG [A-Z0-9_]*_REF$' Containerfile)
+          got=$(grep -c '_REF=' "${RUNNER_TEMP}/package-refs.env")
+          if [ "${expected}" -ne "${got}" ]; then
+            echo "::error::Containerfile wants ${expected} package refs, resolver gave ${got}"
+            exit 1
+          fi
+          echo "Resolved ${got} package refs:"
+          cat "${RUNNER_TEMP}/package-refs.env"
+
+      - name: Require native OverlayFS
+        run: |
+          set -euxo pipefail
+          buildah info --storage-opt=overlay.mount_program= |
+            jq -e '.store.GraphStatus["Native Overlay Diff"] == "true"'
+
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | buildah login -u "${{ github.actor }}" --password-stdin ghcr.io
+
+      - name: Build container image
+        id: build_image
+        uses: redhat-actions/buildah-build@v3
+        with:
+          containerfiles: |
+            ./Containerfile
+          image: ${{ env.IMAGE_NAME }}
+          tags: build-output
+          labels: ${{ steps.metadata.outputs.labels }}
+          build-args: |
+            URU_VERSION=${{ steps.version.outputs.version }}
+            URU_IMAGE_REGISTRY=${{ env.IMAGE_REGISTRY }}/${{ env.IMAGE_NAME }}
+            BASE_IMAGE=${{ steps.chunkah_config.outputs.base_image }}
+            CHUNKAH_CONFIG_STR=${{ steps.chunkah_config.outputs.config }}
+          extra-args: |
+            --build-arg-file=${{ runner.temp }}/package-refs.env
+            --skip-unused-stages=false
+            --target=chunkah
+            --volume=${{ runner.temp }}:/run/src
+            --security-opt=label=disable
+            --storage-opt=overlay.mount_program=
+          oci: false
+
+      - name: Validate Chunkah output
+        id: chunkah_output
+        run: ./.github/scripts/validate-chunkah-output.sh build
+
+      - name: Push container to GHCR
+        id: push
+        run: |
+          set -euxo pipefail
+          echo "${{ secrets.GITHUB_TOKEN }}" | skopeo login ghcr.io -u "${{ github.actor }}" --password-stdin
+          IMAGE_FULL="${IMAGE_REGISTRY}/${IMAGE_NAME}"
+          BUILD_TAG="build-${{ steps.version.outputs.version }}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          n=0
+          until skopeo copy --all \
+                "${{ steps.chunkah_output.outputs.ref }}" "docker://${IMAGE_FULL}:${BUILD_TAG}"; do
+            n=$((n + 1)); [ "${n}" -ge 3 ] && exit 1; sleep 15
+          done
+          digest=$(skopeo inspect --format '{{.Digest}}' "docker://${IMAGE_FULL}:${BUILD_TAG}")
+          echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3
+        if: env.HAVE_SIGNING_SECRET == 'true'
+        env:
+          HAVE_SIGNING_SECRET: ${{ secrets.SIGNING_SECRET != '' }}
+        with:
+          cosign-release: 'v2.6.3'
+
+      - name: Sign container image
+        if: env.HAVE_SIGNING_SECRET == 'true'
+        env:
+          HAVE_SIGNING_SECRET: ${{ secrets.SIGNING_SECRET != '' }}
+          COSIGN_EXPERIMENTAL: false
+          COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
+        run: |
+          set -euo pipefail
+          IMAGE_FULL="${IMAGE_REGISTRY}/${IMAGE_NAME}"
+          IMAGE_REF="${IMAGE_FULL}@${{ steps.push.outputs.digest }}"
+          echo "${{ secrets.GITHUB_TOKEN }}" | cosign login ghcr.io -u "${{ github.actor }}" --password-stdin
+          cosign sign -y --new-bundle-format=false --key env://COSIGN_PRIVATE_KEY "${IMAGE_REF}"
+
+      - name: Publish channel tag
+        run: |
+          set -euo pipefail
+          IMAGE_FULL="${IMAGE_REGISTRY}/${IMAGE_NAME}"
+          SRC="docker://${IMAGE_FULL}@${{ steps.push.outputs.digest }}"
+          for tag in ${{ steps.metadata.outputs.tags }}; do
+            n=0
+            until skopeo copy --all "${SRC}" "docker://${IMAGE_FULL}:${tag}"; do
+              n=$((n + 1)); [ "${n}" -ge 3 ] && exit 1; sleep 15
+            done
+            tag_digest=$(skopeo inspect --format '{{.Digest}}' "docker://${IMAGE_FULL}:${tag}")
+            if [ "${tag_digest}" != "${{ steps.push.outputs.digest }}" ]; then
+              echo "::error::${tag} resolved to ${tag_digest}, not ${{ steps.push.outputs.digest }}"
+              exit 1
+            fi
+          done
+          {
+            printf '### Uru image published\n\n'
+            printf 'Image: `%s:%s`\n\n' "${IMAGE_FULL}" "${{ steps.channel.outputs.tag }}"
+            printf 'Digest: `%s@%s`\n' "${IMAGE_FULL}" "${{ steps.push.outputs.digest }}"
+          } >> "${GITHUB_STEP_SUMMARY}"

@@ -1,0 +1,108 @@
+---
+name: Build disk image
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Published Uru container tag to turn into a flashable SD disk image"
+        type: choice
+        options: [testing, beta, stable]
+        default: testing
+      custom_tag:
+        description: "Optional custom container tag (overrides the dropdown when set)"
+        type: string
+        default: ""
+
+env:
+  IMAGE_NAME: "${{ github.event.repository.name }}"
+  IMAGE_REGISTRY: "ghcr.io/${{ github.repository_owner }}"
+  BIB_IMAGE: "quay.io/centos-bootc/bootc-image-builder@sha256:2b52843ea2bfda73b0a08d97e76b734393b1d3a804681b9fabb26723bd3a2f0b"
+
+jobs:
+  build:
+    name: Build flashable SD image
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      packages: read
+
+    steps:
+      - name: Free build space
+        uses: ublue-os/remove-unwanted-software@v9
+        with:
+          remove-codeql: true
+
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          set -euxo pipefail
+          echo "IMAGE_NAME=${IMAGE_NAME,,}" >> "${GITHUB_ENV}"
+          echo "IMAGE_REGISTRY=${IMAGE_REGISTRY,,}" >> "${GITHUB_ENV}"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            containernetworking-plugins \
+            dosfstools \
+            jq \
+            pigz \
+            podman
+
+      - name: Install just
+        uses: ublue-os/just-action@v3
+
+      - name: Fetch pinned upstream Armada source
+        run: ./scripts/fetch-armada.sh
+
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Resolve container tag
+        id: tag
+        env:
+          CUSTOM_TAG: ${{ inputs.custom_tag }}
+          SELECTED_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          tag="${CUSTOM_TAG:-${SELECTED_TAG}}"
+          if ! [[ "${tag}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+            echo "::error::Invalid container tag: ${tag}"
+            exit 1
+          fi
+          echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
+
+      - name: Build disk image
+        run: |
+          set -euxo pipefail
+          JUST_BIN=$(command -v just)
+          sudo git config --global --add safe.directory "${GITHUB_WORKSPACE}"
+          sudo env PATH="${PATH}" \
+            "${JUST_BIN}" disk "${IMAGE_REGISTRY}/${IMAGE_NAME}" "${{ steps.tag.outputs.tag }}"
+          sudo chown -R "$(id -u):$(id -g)" output
+
+      - name: Prepare checksum
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          images=(output/uru-*.img.gz)
+          if [ "${#images[@]}" -ne 1 ] || [ ! -s "${images[0]}" ]; then
+            echo "::error::Expected exactly one nonempty disk image in output/"
+            ls -la output
+            exit 1
+          fi
+          filename="${images[0]##*/}"
+          (cd output && sha256sum "${filename}" > "${filename}.sha256")
+          ls -lh output/uru-*.img.gz output/uru-*.img.gz.sha256
+
+      - name: Upload disk image artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: uru-disk-image-${{ steps.tag.outputs.tag }}
+          path: |
+            output/uru-*.img.gz
+            output/uru-*.img.gz.sha256
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          overwrite: true

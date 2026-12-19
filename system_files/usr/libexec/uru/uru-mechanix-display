@@ -1,0 +1,39 @@
+#!/bin/bash
+set -euo pipefail
+
+# Seed Mechanix compositor rotation and scale once per user from Armada's
+# device profile (an existing user config always wins).
+xdg="${XDG_CONFIG_HOME:-${HOME}/.config}"
+conf="${xdg}/mechanix/comp/config.toml"
+[[ -e "${conf}" ]] && exit 0
+
+ARMADA_DEVICE_ID="unknown"
+ARMADA_PANEL_ORIENTATION=""
+if [[ -x /usr/libexec/armada/device-env ]]; then
+    eval "$(/usr/libexec/armada/device-env)"
+fi
+
+transform=""
+case "${ARMADA_PANEL_ORIENTATION:-}" in
+    left)     transform="90" ;;
+    right)    transform="270" ;;
+    inverted) transform="180" ;;
+    normal)   transform="normal" ;;
+    *)
+        if [[ "${ARMADA_DEVICE_ID}" != "unknown" ]]; then
+            transform="normal"
+        fi
+        ;;
+esac
+
+scale="2.5"
+case "${ARMADA_DEVICE_ID}" in
+    retroid-pocket-6) scale="2.5" ;;
+esac
+
+mkdir -p "$(dirname "${conf}")"
+{
+    echo "[output]"
+    [[ -n "${transform}" ]] && echo "transform = \"${transform}\""
+    echo "scale = ${scale}"
+} > "${conf}"

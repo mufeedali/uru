@@ -1,0 +1,11 @@
+#!/usr/bin/bash
+# Hook invoked by steamos-session-select (Steam "Switch to Desktop" and
+# "Return to Game Mode"). Pre-selects the target session in mechanix-greeter
+# and returns cleanly to greetd.
+set -euo pipefail
+
+case "${1:-gamescope}" in
+    desktop|mechanix|plasma) exec sudo /usr/libexec/armada/session-control switch-desktop ;;
+    gamescope)               exec sudo /usr/libexec/armada/session-control switch-gamemode ;;
+    *) echo "unrecognised session: ${1}" >&2; exit 1 ;;
+esac

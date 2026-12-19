@@ -1,0 +1,3 @@
+[Default Applications]
+application/vnd.flatpak.ref=io.github.kolunmi.Bazaar.desktop
+x-scheme-handler/steam=steam.desktop

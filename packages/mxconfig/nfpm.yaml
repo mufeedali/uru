@@ -1,0 +1,62 @@
+name: mxconfig
+arch: "${PKG_ARCH}"
+platform: linux
+version: "${PKG_VERSION}"
+release: "${PKG_RELEASE}"
+section: utils
+priority: optional
+maintainer: "Mufeed Ali <me@mufeed.dev>"
+description: Typed TOML settings CLI and D-Bus daemon for Mechanix OS
+homepage: https://github.com/mecha-org/mxconfig
+license: BSD-3-Clause
+
+contents:
+  - src: ./target/aarch64-unknown-linux-gnu/release/mxconfig
+    dst: /usr/bin/mxconfig
+    file_info:
+      mode: 0755
+
+  - src: ./target/aarch64-unknown-linux-gnu/release/mxconfigd
+    dst: /usr/bin/mxconfigd
+    file_info:
+      mode: 0755
+
+  - dst: /usr/lib/mxconfig
+    type: dir
+    file_info:
+      mode: 0755
+
+  - src: ./data/mxconfigd.service
+    dst: /usr/lib/systemd/user/mxconfigd.service
+    file_info:
+      mode: 0644
+
+  - src: ./data/mxconfigd-privileged.service
+    dst: /usr/lib/systemd/system/mxconfigd-privileged.service
+    file_info:
+      mode: 0644
+
+  - src: ./data/mxconfig.tmpfiles.conf
+    dst: /usr/lib/tmpfiles.d/mxconfig.conf
+    file_info:
+      mode: 0644
+
+  - src: ./data/org.mechanix.MxConfig.conf
+    dst: /usr/share/dbus-1/system.d/org.mechanix.MxConfig.conf
+    file_info:
+      mode: 0644
+
+  - src: ./data/org.mechanix.mxconfig.policy
+    dst: /usr/share/polkit-1/actions/org.mechanix.mxconfig.policy
+    file_info:
+      mode: 0644
+
+  - src: ./data/org.mechanix.MxConfig.session.service
+    dst: /usr/share/dbus-1/services/org.mechanix.MxConfig.service
+    file_info:
+      mode: 0644
+
+  - src: ./data/org.mechanix.MxConfig.system.service
+    dst: /usr/share/dbus-1/system-services/org.mechanix.MxConfig.service
+    file_info:
+      mode: 0644
