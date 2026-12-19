@@ -40,7 +40,7 @@ All builds run natively on GitHub Actions `ubuntu-24.04-arm` runners:
 
 1. **`.github/workflows/packages.yml`** — builds changed Mechanix core RPMs into content-hashed OCI stages (`ghcr.io/<owner>/uru/pkg/<pkg>:<hash>`).
 2. **`.github/workflows/build.yml`** — assembles the `bootc` rootfs, runs `bootc container lint` and `chunkah` validation, and publishes `ghcr.io/<owner>/uru:testing`.
-3. **`.github/workflows/build-disk.yml`** — manual `workflow_dispatch` producing a flashable `uru-<version>.img.gz` SD image.
+3. **`.github/workflows/build-disk.yml`** — called automatically after `build.yml` on `main` (and manually via `workflow_dispatch`) to produce a flashable `uru-<version>.img.gz` SD image artifact.
 
 ## Roadmap
 

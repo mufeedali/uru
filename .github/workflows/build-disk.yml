@@ -13,6 +13,14 @@ on:
         description: "Optional custom container tag (overrides the dropdown when set)"
         type: string
         default: ""
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        default: testing
+      source_ref:
+        type: string
+        default: ""
 
 env:
   IMAGE_NAME: "${{ github.event.repository.name }}"
@@ -35,6 +43,8 @@ jobs:
 
       - name: Check out source
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
 
       - name: Install dependencies
         run: |
@@ -76,10 +86,7 @@ jobs:
         run: |
           set -euxo pipefail
           JUST_BIN=$(command -v just)
-          sudo git config --global --add safe.directory "${GITHUB_WORKSPACE}"
-          sudo env PATH="${PATH}" \
-            "${JUST_BIN}" disk "${IMAGE_REGISTRY}/${IMAGE_NAME}" "${{ steps.tag.outputs.tag }}"
-          sudo chown -R "$(id -u):$(id -g)" output
+          "${JUST_BIN}" disk "${IMAGE_REGISTRY}/${IMAGE_NAME}" "${{ steps.tag.outputs.tag }}"
 
       - name: Prepare checksum
         run: |

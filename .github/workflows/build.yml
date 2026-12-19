@@ -244,3 +244,15 @@ jobs:
             printf 'Image: `%s:%s`\n\n' "${IMAGE_FULL}" "${{ steps.channel.outputs.tag }}"
             printf 'Digest: `%s@%s`\n' "${IMAGE_FULL}" "${{ steps.push.outputs.digest }}"
           } >> "${GITHUB_STEP_SUMMARY}"
+
+  build_disk:
+    name: Disk image
+    needs: build_push
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/build-disk.yml
+    with:
+      tag: ${{ needs.build_push.outputs.tag }}
+      source_ref: ${{ needs.build_push.outputs.revision }}
