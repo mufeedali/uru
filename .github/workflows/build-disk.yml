@@ -37,12 +37,12 @@ jobs:
 
     steps:
       - name: Free build space
-        uses: ublue-os/remove-unwanted-software@v9
+        uses: ublue-os/remove-unwanted-software@cc0becac701cf642c8f0a6613bbdaf5dc36b259e # v9
         with:
           remove-codeql: true
 
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.source_ref || github.sha }}
 
@@ -60,7 +60,7 @@ jobs:
             podman
 
       - name: Install just
-        uses: ublue-os/just-action@v3
+        uses: ublue-os/just-action@30ab4659369934b65b655bf8d2fa4ddd6547d384 # v3
 
       - name: Fetch pinned upstream Armada source
         run: ./scripts/fetch-armada.sh
@@ -103,7 +103,7 @@ jobs:
           ls -lh output/uru-*.img.gz output/uru-*.img.gz.sha256
 
       - name: Upload disk image artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: uru-disk-image-${{ steps.tag.outputs.tag }}
           path: |
