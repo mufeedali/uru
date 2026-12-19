@@ -140,6 +140,7 @@ for lib in libdnf5-cli libdnf5; do
     fi
 done
 
+hash -r
 if command -v dnf5 >/dev/null 2>&1 || command -v dnf >/dev/null 2>&1; then
     echo "ERROR: dnf/dnf5 still present after distroless strip" >&2
     exit 1
