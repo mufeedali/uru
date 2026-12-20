@@ -13,7 +13,7 @@ A distroless Fedora 44 `bootc` OS for the Retroid Pocket 6 built around [Mechani
 
 ## Iterative testing (`systemd-sysext`)
 
-`/usr` remains read-only and backed by the immutable `bootc` deployment. [`scripts/sysext.sh`](scripts/sysext.sh) layers reversible `systemd-sysext` overlays pinned to the device's booted `IMAGE_VERSION`, so dev overlays survive reboots while testing and expire automatically on the next `bootc upgrade` (pass `--sticky` for `ID=_any`):
+`/usr` remains read-only and backed by the immutable `bootc` deployment. [`scripts/sysext.sh`](scripts/sysext.sh) layers reversible `systemd-sysext` overlays pinned to the booted image via `SYSEXT_LEVEL`, so they stop merging after the next `bootc upgrade` (`--sticky` uses `ID=_any`). Dev overlays created before `SYSEXT_LEVEL` support need one-time cleanup with `just sysext-clear`:
 
 - **Build and overlay a local Mechanix checkout** (uses the repo's own `Cross.toml` and `packaging/nfpm/nfpm.yaml`; pass `--no-build` if already compiled):
   ```bash

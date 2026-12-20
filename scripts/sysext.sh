@@ -2,8 +2,8 @@
 set -euo pipefail
 
 # Manage systemd-sysext overlays on a device running Uru without mutating the
-# immutable OSTree /usr tree. Extensions are pinned to the booted IMAGE_VERSION
-# by default so they automatically expire on the next `bootc upgrade`.
+# immutable OSTree /usr tree. Extensions are pinned to the booted image via
+# SYSEXT_LEVEL so they stop merging after the next `bootc upgrade`.
 #
 # Usage:
 #   scripts/sysext.sh install <host> <pkg.rpm | dir-with-usr> [ext-name] [--sticky]
@@ -79,7 +79,8 @@ fi
 [[ -d "${work}/usr" ]] || { echo "ERROR: payload contains no /usr files" >&2; exit 1; }
 
 os_id=$(. /usr/lib/os-release && printf '%s' "${ID:-}")
-img_ver=$(. /usr/lib/os-release && printf '%s' "${IMAGE_VERSION:-}")
+version_id=$(. /usr/lib/os-release && printf '%s' "${VERSION_ID:-}")
+sysext_level=$(. /usr/lib/os-release && printf '%s' "${SYSEXT_LEVEL:-${IMAGE_VERSION:-}}")
 
 ext_dir="/var/lib/extensions/${ext_name}"
 sudo rm -rf "${ext_dir}"
@@ -88,10 +89,11 @@ sudo cp -a "${work}/usr" "${ext_dir}/usr"
 
 rel_file="${ext_dir}/usr/lib/extension-release.d/extension-release.${ext_name}"
 sudo install -d -m 0755 "$(dirname "${rel_file}")"
-if [[ "${sticky}" -eq 1 || -z "${os_id}" || -z "${img_ver}" ]]; then
+if [[ "${sticky}" -eq 1 || -z "${os_id}" || -z "${version_id}" || -z "${sysext_level}" ]]; then
     printf 'ID=_any\n' | sudo tee "${rel_file}" >/dev/null
 else
-    printf 'ID=%s\nIMAGE_VERSION=%s\n' "${os_id}" "${img_ver}" | sudo tee "${rel_file}" >/dev/null
+    printf 'ID=%s\nVERSION_ID=%s\nSYSEXT_LEVEL=%s\n' \
+        "${os_id}" "${version_id}" "${sysext_level}" | sudo tee "${rel_file}" >/dev/null
 fi
 
 if [[ -f "${ext_dir}/usr/libexec/mechanix/mxpin" ]]; then
@@ -182,8 +184,19 @@ case "${cmd}" in
         [[ -n "${host}" ]] || usage
         ssh "${host}" '
             set -euo pipefail
-            grep -E "^(PRETTY_NAME|IMAGE_ID|IMAGE_VERSION)=" /usr/lib/os-release || true
+            grep -E "^(PRETTY_NAME|IMAGE_ID|IMAGE_VERSION|SYSEXT_LEVEL)=" /usr/lib/os-release || true
             systemd-sysext status || true
+            host_level=$(. /usr/lib/os-release && printf "%s" "${SYSEXT_LEVEL:-}")
+            shopt -s nullglob
+            for rel in /var/lib/extensions/uru-*/usr/lib/extension-release.d/extension-release.*; do
+                [ -f "${rel}" ] || continue
+                ext=${rel#/var/lib/extensions/}; ext=${ext%%/*}
+                id=$(sed -n "s/^ID=//p" "${rel}" | head -n1)
+                level=$(sed -n "s/^SYSEXT_LEVEL=//p" "${rel}" | head -n1)
+                if [ "${id}" != "_any" ] && [ "${level}" != "${host_level}" ]; then
+                    echo "STALE ${ext}: SYSEXT_LEVEL=${level:-unset}, host=${host_level:-unset}" >&2
+                fi
+            done
         '
         ;;
 

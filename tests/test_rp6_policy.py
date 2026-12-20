@@ -104,6 +104,17 @@ class Rp6PolicyTest(unittest.TestCase):
         self.assertNotIn("retroid", modules)
         self.assertNotIn("mangmi_pocket_max", modules)
 
+    def test_sysext_release_uses_sysext_level(self):
+        os_release_builder = (ROOT / "build_files/40-uru.sh").read_text()
+        sysext = (ROOT / "scripts/sysext.sh").read_text()
+        readme = (ROOT / "README.md").read_text()
+        self.assertIn('SYSEXT_LEVEL="${uru_version}"', os_release_builder)
+        self.assertIn("SYSEXT_LEVEL=%s", sysext)
+        self.assertIn("VERSION_ID=%s", sysext)
+        self.assertIn("ID=_any", sysext)
+        self.assertIn("SYSEXT_LEVEL", readme)
+        self.assertNotIn("pinned to the device's booted `IMAGE_VERSION`", readme)
+
     def test_manifest_copy_is_used_instead_of_whole_tree(self):
         pkg_script = ROOT / "build_files/20-armada-packages.sh"
         files_script = ROOT / "build_files/25-armada-files.sh"

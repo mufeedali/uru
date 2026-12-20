@@ -76,6 +76,7 @@ LOGO=armada-logo
 ANSI_COLOR="1"
 IMAGE_ID=uru
 IMAGE_VERSION="${uru_version}"
+SYSEXT_LEVEL="${uru_version}"
 HOME_URL="https://github.com/mufeedali/uru"
 BUG_REPORT_URL="https://github.com/mufeedali/uru/issues"
 EOF
