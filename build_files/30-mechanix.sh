@@ -9,6 +9,7 @@ dnf5 -y install --setopt=install_weak_deps=False \
     /packages/mechanix-launcher/*.rpm \
     /packages/mechanix-session/*.rpm \
     /packages/mxbrightnessd/*.rpm \
+    /packages/mxclockd/*.rpm \
     /packages/mxconfig/*.rpm \
     /packages/mxpowerd/*.rpm \
     /packages/oo7/*.rpm
@@ -59,6 +60,7 @@ for elf in \
     /usr/libexec/mechanix/mxpin \
     /usr/lib64/security/pam_mxpin.so \
     /usr/bin/mxbrightnessd \
+    /usr/bin/mxclockd \
     /usr/bin/mxconfig \
     /usr/bin/mxconfigd \
     /usr/bin/mxpowerd \

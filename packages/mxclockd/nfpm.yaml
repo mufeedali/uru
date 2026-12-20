@@ -1,0 +1,32 @@
+name: mxclockd
+arch: "${PKG_ARCH}"
+platform: linux
+version: "${PKG_VERSION}"
+release: "${PKG_RELEASE}"
+section: utils
+priority: optional
+maintainer: "Mufeed Ali <me@mufeed.dev>"
+description: Alarm and timer daemon for Mechanix OS
+homepage: https://github.com/mineshp-mecha/mxclockd
+license: GPL-3.0-or-later
+
+overrides:
+  rpm:
+    depends:
+      - sound-theme-freedesktop
+
+contents:
+  - src: ./target/aarch64-unknown-linux-gnu/release/mxclockd
+    dst: /usr/bin/mxclockd
+    file_info:
+      mode: 0755
+
+  - src: ./data/mxclockd.service
+    dst: /usr/lib/systemd/user/mxclockd.service
+    file_info:
+      mode: 0644
+
+  - src: ./data/org.mechanix.services.Clock.service
+    dst: /usr/share/dbus-1/services/org.mechanix.services.Clock.service
+    file_info:
+      mode: 0644

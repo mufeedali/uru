@@ -108,7 +108,12 @@ systemctl enable \
     polkit-agent-helper.socket \
     systemd-sysext.service
 # oo7-daemon ships no D-Bus activation file, so it must start with the user session.
-systemctl --global enable oo7-daemon.service
+# mxclockd schedules alarms/timers for the session; enable it so saved timers and
+# alarms restore as soon as the graphical session starts (D-Bus activation is
+# also installed).
+systemctl --global enable oo7-daemon.service mxclockd.service
+# CLOCK_REALTIME_ALARM needs CAP_WAKE_ALARM so alarms can wake the RP6.
+setcap cap_wake_alarm+ep /usr/bin/mxclockd
 # Uru uses greetd, not SDDM: steamos-manager only exports SessionManagement1
 # when SDDM's holo.conf marker exists, so its SDDM temp-session cleanup unit
 # cannot run here (and Uru's session-control handles switching itself).

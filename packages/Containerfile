@@ -64,6 +64,14 @@ RUN uru-build-pkg mxpowerd
 FROM scratch AS mxpowerd
 COPY --from=mxpowerd-build /rpms/ /
 
+# mxclockd (alarm & timer D-Bus daemon)
+FROM rust-base AS mxclockd-build
+COPY mxclockd /build/packages/mxclockd
+RUN uru-build-pkg mxclockd
+
+FROM scratch AS mxclockd
+COPY --from=mxclockd-build /rpms/ /
+
 # mxconfig (typed TOML settings CLI and D-Bus daemon)
 FROM rust-base AS mxconfig-build
 COPY mxconfig /build/packages/mxconfig

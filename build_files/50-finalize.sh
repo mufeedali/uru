@@ -62,6 +62,8 @@ for required in \
     mechanix-launcher \
     mechanix-session \
     mxbrightnessd \
+    mxclockd \
+    sound-theme-freedesktop \
     mxconfig \
     mxpowerd \
     mechanix-flutter-engine \
@@ -180,6 +182,7 @@ groups = {
             "mechanix-launcher",
             "mechanix-session",
             "mxbrightnessd",
+            "mxclockd",
             "mxconfig",
             "mxpowerd",
         ],

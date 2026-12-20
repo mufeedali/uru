@@ -45,6 +45,7 @@ ARG MECHANIX_COMP_REF
 ARG MECHANIX_LAUNCHER_REF
 ARG MECHANIX_SESSION_REF
 ARG MXBRIGHTNESSD_REF
+ARG MXCLOCKD_REF
 ARG MXCONFIG_REF
 ARG MXPOWERD_REF
 ARG OO7_REF
@@ -88,6 +89,7 @@ FROM ${MECHANIX_COMP_REF} AS mechanix-comp
 FROM ${MECHANIX_LAUNCHER_REF} AS mechanix-launcher
 FROM ${MECHANIX_SESSION_REF} AS mechanix-session
 FROM ${MXBRIGHTNESSD_REF} AS mxbrightnessd
+FROM ${MXCLOCKD_REF} AS mxclockd
 FROM ${MXCONFIG_REF} AS mxconfig
 FROM ${MXPOWERD_REF} AS mxpowerd
 FROM ${OO7_REF} AS oo7
@@ -166,6 +168,7 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=mechanix-launcher,source=/,target=/packages/mechanix-launcher \
     --mount=type=bind,from=mechanix-session,source=/,target=/packages/mechanix-session \
     --mount=type=bind,from=mxbrightnessd,source=/,target=/packages/mxbrightnessd \
+    --mount=type=bind,from=mxclockd,source=/,target=/packages/mxclockd \
     --mount=type=bind,from=mxconfig,source=/,target=/packages/mxconfig \
     --mount=type=bind,from=mxpowerd,source=/,target=/packages/mxpowerd \
     --mount=type=bind,from=oo7,source=/,target=/packages/oo7 \

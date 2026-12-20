@@ -75,6 +75,7 @@ base_pkgs=(
     pipewire-pulseaudio
     pipewire-utils
     pulseaudio-utils
+    sound-theme-freedesktop
 
     # Graphics (mesa comes from Armada's patched RPM in 20-armada.sh)
     openal-soft
