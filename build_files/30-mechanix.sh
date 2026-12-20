@@ -39,7 +39,7 @@ mechanix_apps=(
 )
 includepkgs=$(IFS=,; echo "${mechanix_apps[*]}")
 
-curl --retry 3 -fsSL -o /tmp/mecha-signing-key.asc https://pkg.mecha.so/keys/mecha-signing-key.asc
+curl --retry 3 --retry-connrefused --retry-all-errors -fsSL -o /tmp/mecha-signing-key.asc https://pkg.mecha.so/keys/mecha-signing-key.asc
 rpm --import /tmp/mecha-signing-key.asc
 dnf5 -y install --setopt=install_weak_deps=False \
     --repofrompath 'mecha-apps,https://pkg.mecha.so/repo/rpm/fedora-$releasever/canary/' \

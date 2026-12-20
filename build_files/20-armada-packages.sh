@@ -20,7 +20,7 @@ install -Dm0644 /packages/mesa-x86/ArmadaMesa.sqsh /usr/share/fex-emu/RootFS/Arm
 
 WINETRICKS_VER="20260125"
 WINETRICKS_SHA256="431f82fc74000e6c864409f1d8fb495d696c03928808e3e8acffc45179312a7b"
-curl --retry 3 --retry-delay 2 -fsSL -o /usr/bin/winetricks \
+curl --retry 3 --retry-delay 2 --retry-connrefused --retry-all-errors -fsSL -o /usr/bin/winetricks \
     "https://raw.githubusercontent.com/Winetricks/winetricks/${WINETRICKS_VER}/src/winetricks"
 echo "${WINETRICKS_SHA256}  /usr/bin/winetricks" | sha256sum -c -
 chmod 0755 /usr/bin/winetricks

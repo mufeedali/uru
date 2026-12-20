@@ -202,5 +202,5 @@ dnf5 -y install --setopt=install_weak_deps=False \
     flatpak
 
 mkdir -p /etc/flatpak/remotes.d
-curl --retry 3 -fsSL -o /etc/flatpak/remotes.d/flathub.flatpakrepo \
+curl --retry 3 --retry-connrefused --retry-all-errors -fsSL -o /etc/flatpak/remotes.d/flathub.flatpakrepo \
     https://dl.flathub.org/repo/flathub.flatpakrepo
