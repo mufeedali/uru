@@ -145,6 +145,7 @@ sed -i '/imply.*set-wall-message/d' "${login1_policy}"
 # across reboots, and its udev rule would otherwise request a masked unit on
 # every brightness change (fade) event.
 systemctl mask \
+    alsa-state.service alsa-restore.service \
     bootc-fetch-apply-updates.timer \
     bootloader-update.service \
     irqbalance.service \

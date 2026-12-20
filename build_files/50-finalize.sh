@@ -154,6 +154,9 @@ for owned in \
     test -f "${owned}" || { echo "ERROR: missing Uru-owned file: ${owned}" >&2; exit 1; }
 done
 
+# ALSA mixer state is managed by UCM2 + WirePlumber; don't restore stale state.
+rm -f /etc/alsa/state-daemon.conf
+
 # ---------------------------------------------------------------------------
 # 3. Strip dnf5 so the runtime host is distroless
 # ---------------------------------------------------------------------------
