@@ -16,11 +16,12 @@ check:
     done < <(find scripts build_files packages .github/scripts -type f -name '*.sh' -print0)
     for f in \
         system_files/usr/libexec/os-session-select \
-        system_files/usr/libexec/armada/session-control \
+        integrations/armada/overrides/usr/libexec/armada/session-control \
         system_files/usr/libexec/uru/uru-mechanix-display \
         system_files/usr/libexec/uru/uru-session-stop; do
         bash -n "$f"
     done
+    ./scripts/check-armada-files.sh
     jq . system_files/etc/containers/policy.json >/dev/null
     packages/package-hash.sh --all
     echo "All checks passed."
@@ -40,10 +41,16 @@ resolve-refs verify="":
 packages-status:
     packages/package-hash.sh --all
 
-# Overlay uru/system_files/usr onto a device via systemd-sysext
+# Overlay Uru system_files plus Armada overrides onto a device via systemd-sysext
 [group('Dev')]
 sysext-sync target *flags:
-    ./scripts/sysext.sh install "{{ target }}" system_files uru-sys {{ flags }}
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tmp=$(mktemp -d)
+    trap 'rm -rf "${tmp}"' EXIT
+    cp -a integrations/armada/overrides/. "${tmp}/"
+    cp -a system_files/. "${tmp}/"
+    ./scripts/sysext.sh install "{{ target }}" "${tmp}" uru-sys {{ flags }}
 
 # Build a local Mechanix checkout via its Cross.toml + nfpm.yaml and overlay it
 [group('Dev')]

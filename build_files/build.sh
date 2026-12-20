@@ -17,7 +17,8 @@ run_step() {
 }
 
 run_step ./10-base.sh
-run_step ./20-armada.sh
+run_step ./20-armada-packages.sh
+run_step ./25-armada-files.sh
 run_step ./30-mechanix.sh
 run_step ./40-uru.sh
 run_step ./50-finalize.sh

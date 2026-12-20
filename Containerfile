@@ -115,6 +115,7 @@ RUN npm test && npm run build
 FROM scratch AS ctx
 COPY build_files /build_files/
 COPY system_files /system_files/
+COPY integrations /integrations/
 COPY build/armada-src/decky /armada/decky/
 COPY build/armada-src/system_files /armada/system_files/
 COPY build/armada-src/build_files/install-decky-plugin.sh /armada/build_files/install-decky-plugin.sh

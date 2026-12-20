@@ -8,7 +8,7 @@ A distroless Fedora 44 `bootc` OS for the Retroid Pocket 6 built around [Mechani
 
 - **Mechanix shell, greeter & daemons:** Uses `greetd` with autologin straight into `mechanix-session` (`mechanix-comp`, `mechanix-launcher`, `mxbrightnessd`, `mxclockd`, `mxpowerd`, `mxconfig` / `mxconfigd`) and `mechanix-greeter` on logout, with RP6 display orientation/scaling (`90`, `2.5`) and immediate power-key sleep configured out of the box.
 - **Mechanix apps & Flatpak:** Includes the Mechanix Flutter app suite alongside `bazaar` / Flathub for user applications and `distrobox` for development environments.
-- **Snapdragon hardware & gaming base:** Currently consumes pinned `armada-os/armada` prebuilt OCI package stages (kernel, Turnip/Mesa, FEX-Emu, gamescope, Steam, InputPlumber, OpenABL, sensors/RGB) through a single isolated build step ([`build_files/20-armada.sh`](build_files/20-armada.sh)) so hardware and gaming components can be replaced independently over time.
+- **Snapdragon hardware & gaming base:** Currently consumes pinned `armada-os/armada` prebuilt OCI package stages (kernel, Turnip/Mesa, FEX-Emu, gamescope, Steam, InputPlumber, OpenABL, sensors/RGB) and an explicit system-file manifest/override set ([`integrations/armada/`](integrations/armada/)) built by [`20-armada-packages.sh`](build_files/20-armada-packages.sh) and [`25-armada-files.sh`](build_files/25-armada-files.sh), so hardware and gaming components can be replaced independently over time.
 - **Distroless & content-chunked:** Strips `dnf5` in the final image stage and repacks the rootfs with `chunkah` into separate `turnip`, `steam`, `proton`, `mechanix`, `mechanix-apps`, and `mechanix-browser` OCI layers so updates stay small.
 
 ## Iterative testing (`systemd-sysext`)
