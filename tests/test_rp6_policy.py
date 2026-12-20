@@ -27,15 +27,28 @@ def replace_unknown_groups(text: str, existing: set[str]) -> str:
 class Rp6PolicyTest(unittest.TestCase):
     def test_expected_uru_rules_exist(self):
         expected = {
-            "60-uru-block-scheduler.rules",
+            "60-block-scheduler.rules",
+            "60-fastrpc.rules",
             "60-uru-ntsync.rules",
             "60-uru-usb-autosuspend.rules",
             "61-uru-fastrpc.rules",
             "70-uru-inputplumber.rules",
             "70-uru-uinput.rules",
         }
-        actual = {p.name for p in RULES_DIR.glob("*-uru-*.rules")}
+        actual = {p.name for p in RULES_DIR.glob("*.rules")}
         self.assertEqual(actual, expected)
+
+    def test_fastrpc_rule_escapes_udev_substitutions(self):
+        text = (RULES_DIR / "60-fastrpc.rules").read_text()
+        self.assertEqual(text.count("$${1#fastrpc-}"), 4)
+        self.assertEqual(text.count("$${n%%-secure}"), 4)
+        self.assertNotIn("n=${1#fastrpc-}", text)
+
+    def test_block_scheduler_rule_targets_only_mmc(self):
+        text = (RULES_DIR / "60-block-scheduler.rules").read_text()
+        self.assertIn('KERNEL=="mmcblk[0-9]"', text)
+        self.assertNotIn('"sd*', text)
+        self.assertIn("read_ahead_kb", text)
 
     def test_unknown_groups_are_replaced_for_hosts_without_them(self):
         text = 'GROUP="wheel", MODE="0660"\nGROUP="input", MODE="0660"\n'
@@ -56,7 +69,7 @@ class Rp6PolicyTest(unittest.TestCase):
         existing = {entry.gr_name for entry in grp.getgrall()}
         with tempfile.TemporaryDirectory() as tmp:
             rules = []
-            for source in sorted(RULES_DIR.glob("*-uru-*.rules")):
+            for source in sorted(RULES_DIR.glob("*.rules")):
                 target = Path(tmp) / source.name
                 target.write_text(replace_unknown_groups(source.read_text(), existing))
                 rules.append(str(target))

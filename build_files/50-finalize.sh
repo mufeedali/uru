@@ -144,7 +144,8 @@ for removed in \
 done
 for owned in \
     /usr/lib/modules-load.d/uru-handheld.conf \
-    /usr/lib/udev/rules.d/60-uru-block-scheduler.rules \
+    /usr/lib/udev/rules.d/60-block-scheduler.rules \
+    /usr/lib/udev/rules.d/60-fastrpc.rules \
     /usr/lib/udev/rules.d/60-uru-ntsync.rules \
     /usr/lib/udev/rules.d/60-uru-usb-autosuspend.rules \
     /usr/lib/udev/rules.d/61-uru-fastrpc.rules \

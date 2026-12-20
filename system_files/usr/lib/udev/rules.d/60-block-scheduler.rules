@@ -1,2 +1,2 @@
-# Tune microSD/MMC storage for handheld I/O latency (RP6 images boot from SD).
+# Uru override for Fedora's 60-block-scheduler.rules: tune microSD/MMC only.
 ACTION=="add|change", KERNEL=="mmcblk[0-9]", ATTR{queue/scheduler}="bfq", ATTR{queue/read_ahead_kb}="4096"
