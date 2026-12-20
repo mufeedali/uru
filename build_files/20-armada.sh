@@ -284,6 +284,9 @@ login1_policy=/usr/share/polkit-1/actions/org.freedesktop.login1.policy
 grep -q 'imply.*set-wall-message' "${login1_policy}"
 sed -i '/imply.*set-wall-message/d' "${login1_policy}"
 
+# Keep systemd-backlight@.service available: it saves/restores the panel level
+# across reboots, and its udev rule would otherwise request a masked unit on
+# every brightness change (fade) event.
 systemctl mask \
     bootc-fetch-apply-updates.timer \
     bootloader-update.service \
@@ -291,6 +294,5 @@ systemctl mask \
     adsprpcd.service adsprpcd@.service adsprpcd_audiopd.service adsprpcd_audiopd@.service \
     sdsprpcd.service cdsp1rpcd.service cdsprpcd@.service gdsp0rpcd.service gdsp1rpcd.service \
     systemd-hibernate.service systemd-hybrid-sleep.service systemd-suspend-then-hibernate.service \
-    systemd-backlight@.service \
     flatpak-add-fedora-repos.service
 systemctl --global mask steamos-manager-configure-cecd.service
