@@ -1,14 +1,27 @@
 #!/usr/bin/env python3
 """Host-side static tests for Uru's RP6 udev/module/backlight policy."""
 
+import grp
+import re
 import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 RULES_DIR = ROOT / "system_files/usr/lib/udev/rules.d"
 MODULES_FILE = ROOT / "system_files/usr/lib/modules-load.d/uru-handheld.conf"
+GROUP_RE = re.compile(r'(GROUP=")([^"]*)(")')
+
+
+def replace_unknown_groups(text: str, existing: set[str]) -> str:
+    return GROUP_RE.sub(
+        lambda match: match.group(1)
+        + (match.group(2) if match.group(2) in existing else "root")
+        + match.group(3),
+        text,
+    )
 
 
 class Rp6PolicyTest(unittest.TestCase):
@@ -24,15 +37,30 @@ class Rp6PolicyTest(unittest.TestCase):
         actual = {p.name for p in RULES_DIR.glob("*-uru-*.rules")}
         self.assertEqual(actual, expected)
 
+    def test_unknown_groups_are_replaced_for_hosts_without_them(self):
+        text = 'GROUP="wheel", MODE="0660"\nGROUP="input", MODE="0660"\n'
+        self.assertEqual(
+            replace_unknown_groups(text, {"root", "input"}),
+            'GROUP="root", MODE="0660"\nGROUP="input", MODE="0660"\n',
+        )
+
     def test_uru_rules_verify(self):
         udevadm = shutil.which("udevadm")
         if not udevadm:
             self.skipTest("udevadm not installed")
-        rules = sorted(str(p) for p in RULES_DIR.glob("*-uru-*.rules"))
         verify = subprocess.run([udevadm, "verify", "--help"], capture_output=True)
         if verify.returncode != 0:
             self.skipTest("udevadm verify is not supported")
-        result = subprocess.run([udevadm, "verify", *rules], text=True, capture_output=True)
+        # CI/dev hosts may not define target-only groups such as wheel. Syntax is
+        # still verified by mapping unknown groups to root in temporary copies.
+        existing = {entry.gr_name for entry in grp.getgrall()}
+        with tempfile.TemporaryDirectory() as tmp:
+            rules = []
+            for source in sorted(RULES_DIR.glob("*-uru-*.rules")):
+                target = Path(tmp) / source.name
+                target.write_text(replace_unknown_groups(source.read_text(), existing))
+                rules.append(str(target))
+            result = subprocess.run([udevadm, "verify", *rules], text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_no_backlight_acl_or_removed_rules(self):
