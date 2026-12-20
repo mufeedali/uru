@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Host-side static tests for Uru's RP6 udev/module/backlight policy."""
+
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+RULES_DIR = ROOT / "system_files/usr/lib/udev/rules.d"
+MODULES_FILE = ROOT / "system_files/usr/lib/modules-load.d/uru-handheld.conf"
+
+
+class Rp6PolicyTest(unittest.TestCase):
+    def test_expected_uru_rules_exist(self):
+        expected = {
+            "60-uru-block-scheduler.rules",
+            "60-uru-ntsync.rules",
+            "60-uru-usb-autosuspend.rules",
+            "61-uru-fastrpc.rules",
+            "70-uru-inputplumber.rules",
+            "70-uru-uinput.rules",
+        }
+        actual = {p.name for p in RULES_DIR.glob("*-uru-*.rules")}
+        self.assertEqual(actual, expected)
+
+    def test_uru_rules_verify(self):
+        udevadm = shutil.which("udevadm")
+        if not udevadm:
+            self.skipTest("udevadm not installed")
+        rules = sorted(str(p) for p in RULES_DIR.glob("*-uru-*.rules"))
+        verify = subprocess.run([udevadm, "verify", "--help"], capture_output=True)
+        if verify.returncode != 0:
+            self.skipTest("udevadm verify is not supported")
+        result = subprocess.run([udevadm, "verify", *rules], text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_no_backlight_acl_or_removed_rules(self):
+        self.assertFalse((ROOT / "system_files/usr/libexec/armada/backlight-acl").exists())
+        self.assertFalse((ROOT / "system_files/usr/lib/udev/rules.d/60-armada-perf-acls.rules").exists())
+        for rule in RULES_DIR.glob("*.rules"):
+            text = rule.read_text()
+            self.assertNotIn("backlight-acl", text)
+            self.assertNotIn("chmod go-w /sys/class/backlight", text)
+
+    def test_module_list_is_rp6_minimal(self):
+        modules = [
+            line.strip()
+            for line in MODULES_FILE.read_text().splitlines()
+            if line.strip() and not line.startswith("#")
+        ]
+        self.assertEqual(
+            modules,
+            [
+                "hid_steam",
+                "hid_nintendo",
+                "hid_playstation",
+                "hid_sony",
+                "rsinput",
+                "cpufreq_conservative",
+            ],
+        )
+        self.assertNotIn("retroid", modules)
+        self.assertNotIn("mangmi_pocket_max", modules)
+
+    def test_manifest_copy_is_used_instead_of_whole_tree(self):
+        pkg_script = ROOT / "build_files/20-armada-packages.sh"
+        files_script = ROOT / "build_files/25-armada-files.sh"
+        self.assertTrue(pkg_script.is_file())
+        self.assertTrue(files_script.is_file())
+        self.assertFalse((ROOT / "build_files/20-armada.sh").exists())
+        combined = pkg_script.read_text() + files_script.read_text()
+        self.assertNotIn("cp -a /ctx/armada/system_files/. /", combined)
+        self.assertIn("/ctx/integrations/armada/files.manifest", files_script.read_text())
+        self.assertIn("/ctx/integrations/armada/overrides/.", files_script.read_text())
+        self.assertNotIn("systemd-backlight@.service", pkg_script.read_text())
+        self.assertIn("25-armada-files.sh", (ROOT / "build_files/build.sh").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

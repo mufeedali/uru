@@ -84,6 +84,18 @@ jobs:
       - name: Fetch pinned upstream Armada source
         run: ./scripts/fetch-armada.sh
 
+      - name: Run integration checks and unit tests
+        run: |
+          set -euxo pipefail
+          ./scripts/check-armada-files.sh
+          while IFS= read -r -d '' file; do
+            bash -n "${file}"
+          done < <(find scripts build_files integrations/armada/overrides -type f -name '*.sh' -print0)
+          for test_file in tests/test_*.py; do
+            echo "==> ${test_file}"
+            python3 -B "${test_file}"
+          done
+
       - name: Get image version
         id: version
         run: |

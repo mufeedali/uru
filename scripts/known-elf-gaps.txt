@@ -1,0 +1,4 @@
+# Known unresolved ELF dependencies on the target image. Any unlisted failure
+# fails validation; remove entries once the upstream package is fixed.
+# Format: <path relative to root><TAB><space-separated missing sonames>
+usr/share/mechanix/mechanix-files/mechanix_files	libaudioplayers_elinux_plugin.so libvideo_player_elinux_plugin.so

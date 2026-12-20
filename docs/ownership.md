@@ -155,3 +155,13 @@ module list, networkmanager polkit rule, and Uru return-to-gamemode desktop
 entry. `integrations/armada/overrides/` contains full replacements of Armada
 paths (`session-control`). No path may appear in both a manifest and
 `system_files/`; `scripts/check-armada-files.sh` enforces this.
+
+## Build-time validation
+
+`build_files/55-validate.sh` runs `scripts/validate-rootfs.sh` after finalize:
+- ELF dependency scan over Uru/Armada/Mechanix runtime paths. The only known
+  gap is `mechanix_files` missing `libaudioplayers_elinux_plugin.so` and
+  `libvideo_player_elinux_plugin.so` (tracked in `scripts/known-elf-gaps.txt`;
+  remove once the app packaging is fixed).
+- `systemd-analyze verify` over relevant system and user units; Uru udev rule
+  verification; sysusers/tmpfiles dry-run syntax checks.

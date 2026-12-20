@@ -22,3 +22,4 @@ run_step ./25-armada-files.sh
 run_step ./30-mechanix.sh
 run_step ./40-uru.sh
 run_step ./50-finalize.sh
+run_step ./55-validate.sh

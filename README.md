@@ -23,7 +23,7 @@ A distroless Fedora 44 `bootc` OS for the Retroid Pocket 6 built around [Mechani
   ```bash
   just sysext-install armada@<rp6-ip> ./mxpowerd.rpm
   ```
-- **Sync `uru/system_files/usr/`:**
+- **Sync `system_files/` plus `integrations/armada/overrides/`:**
   ```bash
   just sysext-sync armada@<rp6-ip>
   ```
@@ -33,6 +33,13 @@ A distroless Fedora 44 `bootc` OS for the Retroid Pocket 6 built around [Mechani
   just sysext-clear armada@<rp6-ip>
   ```
 - **Ephemeral scratch:** `sudo bootc usr-overlay` on the device remains available for quick one-off edits (wiped on reboot).
+
+## Checks, tests, and RP6 smoke
+
+- `just fetch-armada` (once) then `just check` validates shell syntax, the pinned Armada manifest/overrides, and package hashes.
+- `just test` runs host-side unit and policy tests (and includes `check`).
+- `just smoke armada@<rp6-ip>` runs safe on-device health checks over SSH (`--full` also exercises Desktop↔Game Mode switching and restarts the graphical session).
+- Image builds run `scripts/validate-rootfs.sh` from `55-validate.sh`: ELF dependency scan (tracked gaps in `scripts/known-elf-gaps.txt`), relevant system/user unit verification, Uru udev rule verification, and sysusers/tmpfiles syntax checks.
 
 ## CI & builds
 

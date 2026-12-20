@@ -26,6 +26,21 @@ check:
     packages/package-hash.sh --all
     echo "All checks passed."
 
+# Run host-side unit and policy tests (includes check)
+[group('Test')]
+test: check
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for test_file in tests/test_*.py; do
+        echo "==> ${test_file}"
+        python3 -B "${test_file}"
+    done
+
+# Run RP6 device smoke checks over SSH (safe by default; --full switches sessions)
+[group('Dev')]
+smoke target *flags:
+    ./scripts/device-smoke.sh "{{ target }}" {{ flags }}
+
 # Fetch the pinned upstream Armada commit into build/armada-src
 [group('Upstream')]
 fetch-armada:
