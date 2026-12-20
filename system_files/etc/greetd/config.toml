@@ -1,5 +1,8 @@
 [terminal]
-vt = "next"
+# Stay on the active VT: Armada's splash leaves the boot VT in KD_GRAPHICS +
+# VT_AUTO, from which the kernel ignores VT switches; vt = "next" would block
+# greetd in VT_WAITACTIVE. The session worker restores KD_TEXT on this VT.
+vt = "current"
 
 [initial_session]
 command = "/usr/bin/mechanix-session"

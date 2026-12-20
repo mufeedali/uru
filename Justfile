@@ -17,7 +17,8 @@ check:
     for f in \
         system_files/usr/libexec/os-session-select \
         system_files/usr/libexec/armada/session-control \
-        system_files/usr/libexec/uru/uru-mechanix-display; do
+        system_files/usr/libexec/uru/uru-mechanix-display \
+        system_files/usr/libexec/uru/uru-session-stop; do
         bash -n "$f"
     done
     jq . system_files/etc/containers/policy.json >/dev/null

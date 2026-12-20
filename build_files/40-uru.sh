@@ -109,6 +109,10 @@ systemctl enable \
     systemd-sysext.service
 # oo7-daemon ships no D-Bus activation file, so it must start with the user session.
 systemctl --global enable oo7-daemon.service
+# Uru uses greetd, not SDDM: steamos-manager only exports SessionManagement1
+# when SDDM's holo.conf marker exists, so its SDDM temp-session cleanup unit
+# cannot run here (and Uru's session-control handles switching itself).
+systemctl --global disable steamos-manager-session-cleanup.service 2>/dev/null || true
 systemctl set-default graphical.target
 
 # Generate initramfs after os-release is configured so /etc/initrd-release

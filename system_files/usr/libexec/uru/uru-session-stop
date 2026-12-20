@@ -1,0 +1,35 @@
+#!/usr/bin/bash
+# Stop greetd's old session before greetd stops/restarts. ExecStop runs before
+# systemd signals the service, so signal greetd first (it exits cleanly and can
+# no longer react by starting the greeter when its session ends). Then stop
+# the user graphical session and wait for its compositor/gamescope to release
+# DRM before the next greetd starts.
+set -u
+
+main_pid=$(systemctl show -p MainPID --value greetd.service 2>/dev/null || true)
+if [[ "${main_pid:-0}" =~ ^[1-9][0-9]*$ ]]; then
+    kill -TERM "$main_pid" 2>/dev/null || true
+fi
+
+for user in "${URU_DEFAULT_USER:-armada}" greetd; do
+    uid=$(id -u "$user" 2>/dev/null) || continue
+    runtime="/run/user/$uid"
+    [[ -S "$runtime/bus" ]] || continue
+
+    runuser -u "$user" -- env \
+        XDG_RUNTIME_DIR="$runtime" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus" \
+        /usr/bin/bash -c '
+            systemctl --user start --job-mode=replace-irreversibly \
+                mechanix-session-shutdown.target 2>/dev/null || true
+            for unit in mechanix-compositor.service gamescope-session-plus@steam.service; do
+                for _ in {1..100}; do
+                    state=$(systemctl --user show -p ActiveState --value "$unit" 2>/dev/null || true)
+                    case "$state" in ""|inactive|failed) break ;; esac
+                    sleep 0.1
+                done
+            done
+        ' 2>/dev/null || true
+done
+
+exit 0

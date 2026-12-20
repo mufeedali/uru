@@ -5,6 +5,7 @@
 set -euo pipefail
 
 GREETD_CONFIG=${URU_GREETD_CONFIG:-/etc/greetd/config.toml}
+GREETD_RUNFILE=${URU_GREETD_RUNFILE:-/run/greetd.run}
 GREETER_STATE=${URU_GREETER_STATE:-/var/lib/greetd/.local/state/mechanix-greeter/last-login}
 DEFAULT_USER=${URU_DEFAULT_USER:-armada}
 
@@ -27,7 +28,9 @@ install -d -m 0755 "$(dirname "${GREETD_CONFIG}")"
 tmp_cfg=$(mktemp "$(dirname "${GREETD_CONFIG}")/.config.toml.XXXXXX")
 cat > "${tmp_cfg}" <<EOF
 [terminal]
-vt = "next"
+# Stay on the active VT so the session worker restores KD_TEXT on the VT the
+# splash left in KD_GRAPHICS; vt = "next" would block in VT_WAITACTIVE.
+vt = "current"
 
 [initial_session]
 command = "${command}"
@@ -52,4 +55,7 @@ if [[ "${1}" == default-* ]]; then
 fi
 
 systemctl reset-failed greetd.service 2>/dev/null || true
+# greetd only runs [initial_session] on its first start since boot; clear the
+# runfile so the restart launches the selected session without a greeter stop.
+rm -f "${GREETD_RUNFILE}"
 systemctl --no-block restart greetd.service
