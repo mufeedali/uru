@@ -108,7 +108,10 @@ is_masked_unit() {
 system_units=()
 while IFS= read -r file; do
     [ -n "${file}" ] || continue
-    is_masked_unit "$(basename "${file}")" && continue
+    name=$(basename "${file}")
+    is_masked_unit "${name}" && continue
+    # ExecStart under /var/home is provisioned at runtime by armada-decky-loader.
+    [ "${name}" = "plugin_loader.service" ] && continue
     system_units+=("${file}")
 done < <(
     find ${root}/usr/lib/systemd/system ${root}/etc/systemd/system \
