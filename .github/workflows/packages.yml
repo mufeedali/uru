@@ -9,7 +9,7 @@ on:
     outputs:
       build_args:
         description: "PKG_REF=<image> lines for Uru's Mechanix package stages"
-        value: ${{ jobs.prepare.outputs.build_args }}
+        value: ${{ jobs.packages.outputs.build_args }}
   workflow_dispatch:
 
 permissions:
@@ -17,66 +17,9 @@ permissions:
   packages: write
 
 jobs:
-  prepare:
-    name: Resolve Mechanix packages
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      packages: read
-    outputs:
-      matrix: ${{ steps.resolve.outputs.matrix }}
-      build_args: ${{ steps.resolve.outputs.build_args }}
-    steps:
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install skopeo
-        run: command -v skopeo >/dev/null || { sudo apt-get update && sudo apt-get install -y skopeo; }
-
-      - name: Resolve packages needing rebuild
-        id: resolve
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          owner="${{ github.repository_owner }}"
-          image_name="${{ github.event.repository.name }}"
-          repo="ghcr.io/${owner,,}/${image_name,,}/pkg"
-          echo "${GH_TOKEN}" | skopeo login ghcr.io -u "${{ github.actor }}" --password-stdin
-
-          matrix='[]'
-          args=""
-          while read -r pkg hash; do
-            ref="${repo}/${pkg}:${hash}"
-            if skopeo inspect --raw "docker://${ref}" >/dev/null 2>&1; then
-              echo "::notice::${pkg} already built (${hash})"
-            else
-              echo "::notice::${pkg} needs building (${hash})"
-              matrix="$(jq -c --arg p "${pkg}" --arg h "${hash}" \
-                '. + [{package:$p, hash:$h}]' <<<"${matrix}")"
-            fi
-            var="$(printf '%s' "${pkg}" | tr '[:lower:]-' '[:upper:]_')_REF"
-            args="${args}${var}=${ref}"$'\n'
-          done < <(packages/package-hash.sh --all)
-
-          echo "matrix=${matrix}" >> "${GITHUB_OUTPUT}"
-          {
-            echo "build_args<<BUILD_ARGS_EOF"
-            printf '%s' "${args}"
-            echo "BUILD_ARGS_EOF"
-          } >> "${GITHUB_OUTPUT}"
-          echo "### Mechanix packages to build: $(jq length <<<"${matrix}")" >> "${GITHUB_STEP_SUMMARY}"
-          jq -r '.[] | "- \(.package) (`\(.hash)`)"' <<<"${matrix}" >> "${GITHUB_STEP_SUMMARY}"
-
-  build:
-    name: ${{ matrix.package }}
-    needs: prepare
-    if: needs.prepare.outputs.matrix != '[]'
+  packages:
+    name: Build changed packages
     runs-on: ubuntu-24.04-arm
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -92,49 +35,63 @@ jobs:
           mkdir -p ~/.config/containers
           printf '[engine]\nruntime = "runc"\n' > ~/.config/containers/containers.conf
 
-      - name: Load toolchain pins
-        run: |
-          set -euo pipefail
-          source packages/toolchain.env
-          owner="${{ github.repository_owner }}"
-          image_name="${{ github.event.repository.name }}"
-          echo "BASE_IMAGE=${BASE_IMAGE}" >> "${GITHUB_ENV}"
-          echo "NFPM_VERSION=${NFPM_VERSION}" >> "${GITHUB_ENV}"
-          echo "NFPM_SHA256=${NFPM_SHA256}" >> "${GITHUB_ENV}"
-          echo "PKG_REPO=ghcr.io/${owner,,}/${image_name,,}/pkg" >> "${GITHUB_ENV}"
-          echo "CACHE_REPO=ghcr.io/${owner,,}/${image_name,,}/buildcache/${{ matrix.package }}" >> "${GITHUB_ENV}"
-
       - name: Log in to GHCR
         run: echo "${{ secrets.GITHUB_TOKEN }}" | buildah login -u "${{ github.actor }}" --password-stdin ghcr.io
 
-      - name: Build and publish
-        env:
-          PACKAGE: ${{ matrix.package }}
-          HASH: ${{ matrix.hash }}
+      - name: Build changed packages
+        id: build
         run: |
           set -euxo pipefail
-          REF="${PKG_REPO}/${PACKAGE}:${HASH}"
+          source packages/toolchain.env
+          owner="${{ github.repository_owner }}"
+          image_name="${{ github.event.repository.name }}"
+          pkg_repo="ghcr.io/${owner,,}/${image_name,,}/pkg"
+          build_args=""
+          changed=0
 
-          buildah build \
-            -f packages/Containerfile \
-            --target "${PACKAGE}" \
-            --layers \
-            --cache-from "${CACHE_REPO}" \
-            --cache-to "${CACHE_REPO}" \
-            --build-arg "BASE_IMAGE=${BASE_IMAGE}" \
-            --build-arg "NFPM_VERSION=${NFPM_VERSION}" \
-            --build-arg "NFPM_SHA256=${NFPM_SHA256}" \
-            -t "${REF}" \
-            packages/
+          while read -r pkg hash; do
+            ref="${pkg_repo}/${pkg}:${hash}"
+            var="$(printf '%s' "${pkg}" | tr '[:lower:]-' '[:upper:]_')_REF"
+            build_args+="${var}=${ref}"$'\n'
 
-          if skopeo inspect --raw "docker://${REF}" >/dev/null 2>&1; then
-            echo "::warning::${REF} already published, skipping push"
-          else
-            buildah push "${REF}"
-          fi
+            if skopeo inspect --raw "docker://${ref}" >/dev/null 2>&1; then
+              echo "::notice::${pkg} already built (${hash})"
+              continue
+            fi
+            echo "::notice::${pkg} needs building (${hash})"
+            changed=$((changed + 1))
+            cache_repo="ghcr.io/${owner,,}/${image_name,,}/buildcache/${pkg}"
+
+            buildah build \
+              -f packages/Containerfile \
+              --target "${pkg}" \
+              --layers \
+              --cache-from "${cache_repo}" \
+              --cache-to "${cache_repo}" \
+              --build-arg "BASE_IMAGE=${BASE_IMAGE}" \
+              --build-arg "NFPM_VERSION=${NFPM_VERSION}" \
+              --build-arg "NFPM_SHA256=${NFPM_SHA256}" \
+              -t "${ref}" \
+              packages/
+
+            if skopeo inspect --raw "docker://${ref}" >/dev/null 2>&1; then
+              echo "::warning::${ref} already published, skipping push"
+            else
+              buildah push "${ref}"
+            fi
+            {
+              echo "### \`${pkg}\` published"
+              echo '```'
+              echo "${ref}"
+              echo '```'
+            } >> "${GITHUB_STEP_SUMMARY}"
+          done < <(packages/package-hash.sh --all)
+
           {
-            echo "### \`${PACKAGE}\` published"
-            echo '```'
-            echo "${REF}"
-            echo '```'
-          } >> "${GITHUB_STEP_SUMMARY}"
+            echo 'build_args<<BUILD_ARGS_EOF'
+            printf '%s' "${build_args}"
+            echo 'BUILD_ARGS_EOF'
+          } >> "${GITHUB_OUTPUT}"
+          echo "### Mechanix packages rebuilt: ${changed}" >> "${GITHUB_STEP_SUMMARY}"
+    outputs:
+      build_args: ${{ steps.build.outputs.build_args }}
