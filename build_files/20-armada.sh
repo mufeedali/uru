@@ -143,6 +143,26 @@ rm -rf \
     /usr/share/wayland-sessions/armada-plasma.desktop \
     /usr/share/wayland-sessions/armada-plasma-mobile.desktop
 
+# RP6 owns its udev/module policy in Uru's system_files overlay. Drop Armada's
+# multi-device rules, debug hook, and module list before Uru's overlay lands.
+rm -f \
+    /usr/lib/udev/rules.d/60-armada-block-scheduler.rules \
+    /usr/lib/udev/rules.d/60-armada-ntsync.rules \
+    /usr/lib/udev/rules.d/60-armada-perf-acls.rules \
+    /usr/lib/udev/rules.d/60-armada-usb-autosuspend.rules \
+    /usr/lib/udev/rules.d/61-armada-fastrpc.rules \
+    /usr/lib/udev/rules.d/70-armada-devcoredump.rules \
+    /usr/lib/udev/rules.d/70-armada-inputplumber.rules \
+    /usr/lib/udev/rules.d/70-armada-uinput.rules \
+    /usr/lib/udev/rules.d/99-konkr-pfe-audio-nosleep.rules \
+    /usr/lib/udev/rules.d/99-mangmi-wsa881x-nosleep.rules \
+    /usr/lib/udev/rules.d/99-wcd938x-nosleep.rules \
+    /usr/libexec/armada/backlight-acl \
+    /usr/libexec/armada/save-devcoredump \
+    /usr/lib/systemd/system/armada-save-devcoredump@.service \
+    /usr/lib/tmpfiles.d/armada-devcoredump.conf \
+    /usr/lib/modules-load.d/armada-handheld.conf
+
 for source in /usr/share/armada/ssc/*/SOURCE; do
     hashes=$(sed -n 's/^adsp_sha256=//p' "${source}")
     [[ -n "${hashes}" ]] || { echo "ERROR: ${source} records no ADSP firmware hashes" >&2; exit 1; }
@@ -270,7 +290,6 @@ systemctl mask \
     irqbalance.service \
     adsprpcd.service adsprpcd@.service adsprpcd_audiopd.service adsprpcd_audiopd@.service \
     sdsprpcd.service cdsp1rpcd.service cdsprpcd@.service gdsp0rpcd.service gdsp1rpcd.service \
-    armada-save-devcoredump@.service \
     systemd-hibernate.service systemd-hybrid-sleep.service systemd-suspend-then-hibernate.service \
     systemd-backlight@.service \
     flatpak-add-fedora-repos.service

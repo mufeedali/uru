@@ -1,0 +1,2 @@
+# Proton uses /dev/ntsync when the desktop user can open it; the default is root-only.
+SUBSYSTEM=="misc", KERNEL=="ntsync", GROUP="wheel", MODE="0660"

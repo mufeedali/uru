@@ -121,6 +121,38 @@ for package in \
     esac
 done
 
+# RP6 udev/permission policy is Uru-owned; ensure audited Armada leftovers are
+# gone and our minimal rule/module set landed.
+for removed in \
+    /usr/libexec/armada/backlight-acl \
+    /usr/libexec/armada/save-devcoredump \
+    /usr/lib/systemd/system/armada-save-devcoredump@.service \
+    /usr/lib/tmpfiles.d/armada-devcoredump.conf \
+    /usr/lib/modules-load.d/armada-handheld.conf \
+    /usr/lib/udev/rules.d/60-armada-block-scheduler.rules \
+    /usr/lib/udev/rules.d/60-armada-ntsync.rules \
+    /usr/lib/udev/rules.d/60-armada-perf-acls.rules \
+    /usr/lib/udev/rules.d/60-armada-usb-autosuspend.rules \
+    /usr/lib/udev/rules.d/61-armada-fastrpc.rules \
+    /usr/lib/udev/rules.d/70-armada-devcoredump.rules \
+    /usr/lib/udev/rules.d/70-armada-inputplumber.rules \
+    /usr/lib/udev/rules.d/70-armada-uinput.rules \
+    /usr/lib/udev/rules.d/99-konkr-pfe-audio-nosleep.rules \
+    /usr/lib/udev/rules.d/99-mangmi-wsa881x-nosleep.rules \
+    /usr/lib/udev/rules.d/99-wcd938x-nosleep.rules; do
+    [[ ! -e "${removed}" ]] || { echo "ERROR: removed Armada file still present: ${removed}" >&2; exit 1; }
+done
+for owned in \
+    /usr/lib/modules-load.d/uru-handheld.conf \
+    /usr/lib/udev/rules.d/60-uru-block-scheduler.rules \
+    /usr/lib/udev/rules.d/60-uru-ntsync.rules \
+    /usr/lib/udev/rules.d/60-uru-usb-autosuspend.rules \
+    /usr/lib/udev/rules.d/61-uru-fastrpc.rules \
+    /usr/lib/udev/rules.d/70-uru-inputplumber.rules \
+    /usr/lib/udev/rules.d/70-uru-uinput.rules; do
+    test -f "${owned}" || { echo "ERROR: missing Uru-owned file: ${owned}" >&2; exit 1; }
+done
+
 # ---------------------------------------------------------------------------
 # 3. Strip dnf5 so the runtime host is distroless
 # ---------------------------------------------------------------------------

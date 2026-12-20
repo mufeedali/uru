@@ -1,0 +1,2 @@
+# Tune microSD/MMC storage for handheld I/O latency (RP6 images boot from SD).
+ACTION=="add|change", KERNEL=="mmcblk[0-9]", ATTR{queue/scheduler}="bfq", ATTR{queue/read_ahead_kb}="4096"

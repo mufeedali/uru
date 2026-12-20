@@ -1,0 +1,3 @@
+# Let the DWC3 controller runtime-suspend so it drops its DDR interconnect vote.
+# Only the controller, not leaf/hub USB devices, to keep hub input alive.
+ACTION=="add|bind", SUBSYSTEM=="platform", KERNEL=="*.usb", DRIVERS=="dwc3-qcom", ATTR{power/control}="auto"
