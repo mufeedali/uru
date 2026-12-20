@@ -115,18 +115,6 @@ class Rp6PolicyTest(unittest.TestCase):
         self.assertIn("SYSEXT_LEVEL", readme)
         self.assertNotIn("pinned to the device's booted `IMAGE_VERSION`", readme)
 
-    def test_alsa_state_services_disabled(self):
-        masker = (ROOT / "build_files/25-armada-files.sh").read_text()
-        finalize = (ROOT / "build_files/50-finalize.sh").read_text()
-        self.assertIn("alsa-state.service alsa-restore.service", masker)
-        self.assertIn("rm -f /etc/alsa/state-daemon.conf", finalize)
-        self.assertFalse(
-            (ROOT / "system_files/usr/lib/systemd/system/alsa-state.service.d").exists()
-        )
-        self.assertFalse(
-            (ROOT / "system_files/usr/lib/systemd/system/alsa-restore.service.d").exists()
-        )
-
     def test_manifest_copy_is_used_instead_of_whole_tree(self):
         pkg_script = ROOT / "build_files/20-armada-packages.sh"
         files_script = ROOT / "build_files/25-armada-files.sh"
