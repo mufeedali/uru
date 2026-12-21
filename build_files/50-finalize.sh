@@ -69,7 +69,9 @@ for required in \
     mechanix-flutter-engine \
     mechanix-settings \
     mechanix-files \
-    mechanix-terminal; do
+    mechanix-terminal \
+    usb-signaller \
+    dnsmasq; do
     rpm -q "${required}" >/dev/null || { echo "ERROR: missing required package: ${required}" >&2; exit 1; }
 done
 

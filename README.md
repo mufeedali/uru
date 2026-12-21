@@ -34,6 +34,10 @@ A distroless Fedora 44 `bootc` OS for the Retroid Pocket 6 built around [Mechani
   ```
 - **Ephemeral scratch:** `sudo bootc usr-overlay` on the device remains available for quick one-off edits (wiped on reboot).
 
+## SSH over USB-C
+
+Uru exposes a USB NCM ethernet gadget (`usb0` at `172.16.43.1/24`) with DHCP via `usb-signaller` and `dnsmasq`. Connect the RP6 over USB-C and run `ssh armada@172.16.43.1` (assuming the default user).
+
 ## Checks, tests, and RP6 smoke
 
 - `just fetch-armada` (once) then `just check` validates shell syntax, the pinned Armada manifest/overrides, and package hashes.

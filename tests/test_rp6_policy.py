@@ -34,6 +34,7 @@ class Rp6PolicyTest(unittest.TestCase):
             "61-uru-fastrpc.rules",
             "70-uru-inputplumber.rules",
             "70-uru-uinput.rules",
+            "90-uru-usb0-managed.rules",
         }
         actual = {p.name for p in RULES_DIR.glob("*.rules")}
         self.assertEqual(actual, expected)

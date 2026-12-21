@@ -33,6 +33,9 @@ base_pkgs=(
     NetworkManager
     NetworkManager-wifi
     wpa_supplicant
+    # SSH over USB-C
+    dnsmasq
+    openssh-server
 
     # Hardware & firmware
     dracut

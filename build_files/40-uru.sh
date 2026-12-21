@@ -105,9 +105,12 @@ fi
 
 systemctl enable \
     greetd.service \
+    sshd.service \
+    usb-signaller.service \
     bluetooth.service \
     polkit-agent-helper.socket \
     systemd-sysext.service
+chmod 0600 /etc/NetworkManager/system-connections/uru-usb.nmconnection
 # oo7-daemon ships no D-Bus activation file, so it must start with the user session.
 # mxclockd schedules alarms/timers for the session; enable it so saved timers and
 # alarms restore as soon as the graphical session starts (D-Bus activation is

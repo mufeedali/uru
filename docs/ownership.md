@@ -64,7 +64,7 @@ Explicit RP6 pieces currently from Armada: `usr/lib/armada/devices/retroid-pocke
 ## Applied audits
 
 - **Backlight:** no `backlight-acl`; rely on stock `90-mxbrightnessd.rules`. `ae94000.dsi.0` is the real panel; `backlight` is unused PWM aux (candidate kernel DTS cleanup). Steam Game Mode slider target still needs verification.
-- **Udev/modules:** Uru owns `60-block-scheduler.rules` (microSD only), `60-fastrpc.rules` (escaped `$`/`%` udev substitutions), `60-uru-ntsync`, `60-uru-usb-autosuspend`, `61-uru-fastrpc`, `70-uru-inputplumber`, `70-uru-uinput`, and `modules-load.d/uru-handheld.conf`. Removed Armada rules, helpers, devcoredump hook, and `99-*-nosleep` rules.
+- **Udev/modules:** Uru owns `60-block-scheduler.rules` (microSD only), `60-fastrpc.rules` (escaped `$`/`%` udev substitutions), `60-uru-ntsync`, `60-uru-usb-autosuspend`, `61-uru-fastrpc`, `70-uru-inputplumber`, `70-uru-uinput`, `90-uru-usb0-managed.rules`, and `modules-load.d/uru-handheld.conf`. Removed Armada rules, helpers, devcoredump hook, and `99-*-nosleep` rules.
 - **`systemd-backlight@.service`:** unmasked so save/restore survives reboot without `SYSTEMD_WANTS` failures.
 - **Dev sysexts:** pinned via `SYSEXT_LEVEL`; extensions from before that fix require one-time `just sysext-clear`.
 

@@ -21,9 +21,9 @@ if [[ "${mxpin_stat}" != "mxpin:root 4555" ]]; then
 fi
 
 # ---------------------------------------------------------------------------
-# 2. Mechanix Flutter apps + shared engine from Mecha's Fedora 44 RPM channel
-#    Strict includepkgs allowlist (no priority=1) prevents Comet kernel,
-#    firmware, compositor, or legacy daemons (mxconf, mxsearch) from entering.
+# 2. Mechanix Flutter apps, shared engine, and USB mode daemon from Mecha's
+#    Fedora 44 RPM channel. Strict includepkgs allowlist (no priority=1) prevents
+#    Comet kernel, firmware, compositor, or legacy daemons from entering.
 # ---------------------------------------------------------------------------
 mechanix_apps=(
     mechanix-flutter-engine
@@ -36,6 +36,7 @@ mechanix_apps=(
     mechanix-notes
     mechanix-music
     mechanix-browser
+    usb-signaller
 )
 includepkgs=$(IFS=,; echo "${mechanix_apps[*]}")
 
