@@ -146,6 +146,7 @@ for removed in \
     [[ ! -e "${removed}" ]] || { echo "ERROR: removed Armada file still present: ${removed}" >&2; exit 1; }
 done
 ! systemctl -q is-enabled nfs-client.target 2>/dev/null || { echo "ERROR: nfs-client.target still enabled" >&2; exit 1; }
+! systemctl -q is-enabled armada-controller-type.service 2>/dev/null || { echo "ERROR: armada-controller-type.service enabled beside uru-gamepad-target" >&2; exit 1; }
 for owned in \
     /usr/lib/modules-load.d/uru-handheld.conf \
     /usr/lib/udev/rules.d/60-block-scheduler.rules \

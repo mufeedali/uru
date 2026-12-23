@@ -86,6 +86,17 @@ class GamepadTargetTest(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertEqual(calls, [])
 
+    def test_only_writer_of_the_pad(self):
+        build = (ROOT / "build_files/25-armada-files.sh").read_text()
+        enable = build[build.index("systemctl enable \\\n    seatd.service"):]
+        enable = enable[:enable.index("\n\n")]
+        self.assertNotIn("armada-controller-type.service", enable)
+        self.assertIn("systemctl disable armada-controller-type.service", build)
+        unit = (ROOT / "system_files/usr/lib/systemd/system/uru-gamepad-target.service").read_text()
+        self.assertIn("PartOf=inputplumber.service", unit)
+        after = [l for l in unit.splitlines() if l.startswith("After=")]
+        self.assertEqual(after, ["After=inputplumber.service"])
+
     def test_usage(self):
         rc, _ = self.run_script("bogus")
         self.assertEqual(rc, 2)

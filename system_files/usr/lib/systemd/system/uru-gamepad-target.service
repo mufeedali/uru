@@ -1,7 +1,7 @@
 [Unit]
 Description=Uru gamepad target for the running session
-# Armada's controller-type puts its Steam type back on every InputPlumber start; run after it.
-After=inputplumber.service armada-controller-type.service
+# The only writer of the pad (armada-controller-type.service is disabled): every InputPlumber start.
+After=inputplumber.service
 PartOf=inputplumber.service
 ConditionVirtualization=!container
 

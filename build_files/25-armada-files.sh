@@ -97,10 +97,13 @@ systemctl disable sshd.service || true
 systemctl disable armada-mtp.service || true
 systemctl disable waydroid-container.service
 
+# Uru's uru-gamepad-target is the only writer of InputPlumber's pad: it applies Armada's
+# controller type (`controller-type get`) in Game Mode only, a standard pad in Mechanix.
+systemctl disable armada-controller-type.service 2>/dev/null || true
+
 systemctl enable \
     seatd.service \
     armada-input-calibration.service \
-    armada-controller-type.service \
     inputplumber.service \
     inputplumber-suspend.service \
     armada-ssc.service \
