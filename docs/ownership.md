@@ -1,6 +1,6 @@
 # Uru Ownership Inventory
 
-Status: 2026-12-20 against Armada `f5af3ab9e3bbc595cce8db777bbd0d9958ab895` (`ARMADA_COMMIT` in `armada.env`). Update when `integrations/armada/files.manifest` changes.
+Status: 2026-12-24 against Armada `ace4239ce689e4dc24eea1dca7f45684eb9e9702` (`ARMADA_COMMIT` in `armada.env`). Update when `integrations/armada/files.manifest` changes.
 
 ## Rules
 
@@ -11,7 +11,7 @@ Status: 2026-12-20 against Armada `f5af3ab9e3bbc595cce8db777bbd0d9958ab895` (`AR
 
 ## Armada package stages
 
-All 34 stages resolved by `scripts/resolve-armada-refs.sh` are `ARMADA-TEMP`.
+All 33 stages resolved by `scripts/resolve-armada-refs.sh` are `ARMADA-TEMP`.
 
 | Stage | RP6 role | Next owner / exit |
 |---|---|---|
@@ -22,7 +22,6 @@ All 34 stages resolved by `scripts/resolve-armada-refs.sh` are `ARMADA-TEMP`.
 | `mangohud` | GPU monitoring overlay | `UPSTREAM-BUILD` or `DROP` |
 | `gamescope` | Patched Wayland compositor | `UPSTREAM-BUILD`: RP6/HDR patch queue |
 | `gamescope-session`, `gamescope-session-steam` | Game Mode session files | `UPSTREAM-BUILD` |
-| `proton-cachyos` | ARM64 Proton runtime | `UPSTREAM-BUILD` pinned artifact |
 | `protontricks` | Prefix helper | `UPSTREAM-BUILD` or `DROP` |
 | `inputplumber` | Controller daemon | `UPSTREAM-BUILD`; RP6 data `OWN` |
 | `libssc`, `hexagonrpc`, `fastrpc` | Sensor/cDSP stack | `UPSTREAM-BUILD`; RP6 data `OWN` |

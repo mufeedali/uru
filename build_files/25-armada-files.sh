@@ -110,6 +110,7 @@ systemctl enable \
     armada-device-quirks.service \
     armada-panel-calibration.service \
     armada-rgb.service \
+    armada-steam-oobe-marker.service \
     armada-rgb-brightness-watch.service \
     armada-rgb-brightness-watch.path \
     armada-fixups.service \

@@ -13,6 +13,7 @@ etc/containers/registries.d/ghcr-armada.yaml
 etc/security/limits.d/60-armada-gaming.conf
 etc/skel/.var/app/com.ranfdev.DistroShelf/config/glib-2.0/settings/keyfile
 etc/steamos-manager/remotes.d/armada.toml
+etc/steamos-oobe-image
 etc/subgid
 etc/subuid
 etc/systemd/system.conf.d/10-armada.conf
@@ -33,6 +34,7 @@ usr/bin/steamos-select-branch
 usr/bin/steamos-update
 
 # usr/lib — libraries, firmware, profiles, services, and policy
+usr/lib/armada/armada_appimage.py
 usr/lib/armada/armada_auto_hdr.py
 usr/lib/armada/armada_fan.py
 usr/lib/armada/armada_fex_thunks.py
@@ -350,6 +352,7 @@ usr/lib/systemd/system/armada-splash-early.service.d/50-not-in-container.conf
 usr/lib/systemd/system/armada-splash-stall.service.d/50-not-in-container.conf
 usr/lib/systemd/system/armada-ssc.service
 usr/lib/systemd/system/armada-steamapps.service
+usr/lib/systemd/system/armada-steam-oobe-marker.service
 usr/lib/systemd/system/armada-update-reserve.service
 usr/lib/systemd/system/armada-waydroid-input.service
 usr/lib/systemd/system/bluetooth.service.d/50-not-in-container.conf
@@ -393,6 +396,7 @@ usr/libexec/armada/armada-esp-rename
 usr/libexec/armada/armada-fixups
 usr/libexec/armada/armada-game-launch
 usr/libexec/armada/armada-game-tweaks
+usr/libexec/armada/armada-image-launch
 usr/libexec/armada/armada-installer
 usr/libexec/armada/armada-powerd
 usr/libexec/armada/armada-rgb-env

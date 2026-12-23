@@ -5,7 +5,7 @@ CHUNKAH_LOG_FILE="${RUNNER_TEMP}/chunkah.log"
 CHUNKAH_MANIFEST_FILE="${RUNNER_TEMP}/chunkah-manifest.json"
 CHUNKAH_IMAGE_CONFIG_FILE="${RUNNER_TEMP}/chunkah-image-config.json"
 
-for component in steam proton mechanix mechanix-apps mechanix-browser; do
+for component in steam mechanix mechanix-apps mechanix-browser; do
     if ! grep -Eq "creating tar layer .*\"xattr/${component}\"" "${CHUNKAH_LOG_FILE}"; then
         echo "::error::Chunkah did not emit an xattr/${component} component layer"
         exit 1

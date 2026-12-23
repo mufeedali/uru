@@ -17,6 +17,7 @@ check:
     for f in \
         system_files/usr/libexec/os-session-select \
         integrations/armada/overrides/usr/libexec/armada/session-control \
+        integrations/armada/overrides/usr/libexec/armada/steam-oobe-marker \
         system_files/usr/libexec/uru/uru-mechanix-display \
         system_files/usr/libexec/uru/uru-session-stop \
         system_files/usr/libexec/uru/uru-gamepad-target; do
@@ -47,7 +48,7 @@ smoke target *flags:
 fetch-armada:
     ./scripts/fetch-armada.sh
 
-# Resolve all 34 non-KDE Armada package OCI refs from build/armada-src
+# Resolve all 33 non-KDE Armada package OCI refs from build/armada-src
 [group('Upstream')]
 resolve-refs verify="":
     ./scripts/resolve-armada-refs.sh {{ verify }}

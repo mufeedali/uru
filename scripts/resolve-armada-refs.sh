@@ -37,7 +37,6 @@ armada_pkgs=(
     gamescope
     gamescope-session
     gamescope-session-steam
-    proton-cachyos
     protontricks
     kernel
     inputplumber
