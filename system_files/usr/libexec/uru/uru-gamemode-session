@@ -1,0 +1,26 @@
+#!/usr/bin/bash
+# Game Mode for greetd. Steam ends the session to restart itself (a self-update exits 42) and on
+# exit or crash; SteamOS's display manager logs straight back in (SDDM Relogin=true), greetd shows
+# its greeter. So restart the session here, unless greetd is ending it or it keeps dying at once.
+set -u
+
+SESSION=${URU_GAMEMODE_CMD:-/usr/bin/gamescope-session-plus}
+FAST_SECS=${URU_GAMEMODE_FAST_SECS:-30}
+FAST_MAX=${URU_GAMEMODE_FAST_MAX:-3}
+
+stopping=0
+trap 'stopping=1' HUP INT TERM
+
+fast=0
+while :; do
+    start=${SECONDS}
+    "${SESSION}" steam &
+    wait $! || true
+    # A trapped signal interrupts wait: let the session finish its own shutdown first.
+    while kill -0 $! 2>/dev/null; do wait $! || true; done
+    (( stopping )) && exit 0
+    # greetd's session worker runs as root, so kill -0 cannot probe it: a reparented wrapper lost it.
+    [[ $(awk '/^PPid:/ {print $2}' /proc/$$/status) == "${PPID}" ]] || exit 0
+    if (( SECONDS - start < FAST_SECS )); then fast=$((fast + 1)); else fast=0; fi
+    (( fast >= FAST_MAX )) && { echo "uru-gamemode-session: Game Mode keeps exiting, giving up" >&2; exit 1; }
+done

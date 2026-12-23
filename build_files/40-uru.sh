@@ -124,6 +124,11 @@ setcap cap_wake_alarm+ep /usr/bin/mxclockd
 # cannot run here (and Uru's session-control handles switching itself).
 systemctl --global disable steamos-manager-session-cleanup.service 2>/dev/null || true
 systemctl set-default graphical.target
+# Game Mode relaunches itself under greetd (no SDDM relogin), from the greeter and Steam's switch too.
+for s in /usr/share/wayland-sessions/gamescope-session-steam.desktop /usr/share/wayland-sessions/gamescope-wayland.desktop; do
+    sed -i 's|^Exec=gamescope-session-plus steam$|Exec=/usr/libexec/uru/uru-gamemode-session|' "${s}"
+    grep -qx 'Exec=/usr/libexec/uru/uru-gamemode-session' "${s}"
+done
 # No NFS mounts on a handheld (enable the target to mount NFS); no network root either, so the
 # initramfs below omits nfs/cifs, whose module started rpcbind and rpc.statd in early boot.
 # InputPlumber's IIO trigger module is for polled IMUs: this kernel lacks it, the RP6 IMU uses armada-ssc.

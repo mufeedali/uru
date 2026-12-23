@@ -76,7 +76,7 @@ for d in "$@"; do mkdir -p "$d"; done
             config = Path(env["URU_GREETD_CONFIG"]).read_text()
             self.assertIn('vt = "current"', config)
             self.assertIn('command = "/usr/bin/env XDG_SESSION_TYPE=wayland', config)
-            self.assertIn("gamescope-session-plus steam", config)
+            self.assertIn("/usr/libexec/uru/uru-gamemode-session", config)
             self.assertIn('user = "armada"', config)
             self.assertIn(
                 "account armada\nsession armada gamescope-session-steam\n",

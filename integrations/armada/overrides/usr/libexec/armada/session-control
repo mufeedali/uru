@@ -16,7 +16,7 @@ case "${1:-}" in
         ;;
     switch-gamemode|default-gamemode)
         session=gamescope-session-steam
-        command="/usr/bin/env XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=gamescope XDG_SESSION_DESKTOP=gamescope /usr/bin/gamescope-session-plus steam"
+        command="/usr/bin/env XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=gamescope XDG_SESSION_DESKTOP=gamescope /usr/libexec/uru/uru-gamemode-session"
         ;;
     *)
         echo "usage: $0 {switch-desktop|switch-gamemode|default-gamemode|default-desktop|default-boot}" >&2

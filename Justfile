@@ -20,7 +20,8 @@ check:
         integrations/armada/overrides/usr/libexec/armada/steam-oobe-marker \
         system_files/usr/libexec/uru/uru-mechanix-display \
         system_files/usr/libexec/uru/uru-session-stop \
-        system_files/usr/libexec/uru/uru-gamepad-target; do
+        system_files/usr/libexec/uru/uru-gamepad-target \
+        system_files/usr/libexec/uru/uru-gamemode-session; do
         bash -n "$f"
     done
     ./scripts/check-armada-files.sh
