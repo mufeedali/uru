@@ -141,9 +141,11 @@ for removed in \
     /usr/lib/udev/rules.d/70-armada-uinput.rules \
     /usr/lib/udev/rules.d/99-konkr-pfe-audio-nosleep.rules \
     /usr/lib/udev/rules.d/99-mangmi-wsa881x-nosleep.rules \
-    /usr/lib/udev/rules.d/99-wcd938x-nosleep.rules; do
+    /usr/lib/udev/rules.d/99-wcd938x-nosleep.rules \
+    /usr/lib/modules-load.d/inputplumber-hrtimer.conf; do
     [[ ! -e "${removed}" ]] || { echo "ERROR: removed Armada file still present: ${removed}" >&2; exit 1; }
 done
+! systemctl -q is-enabled nfs-client.target 2>/dev/null || { echo "ERROR: nfs-client.target still enabled" >&2; exit 1; }
 for owned in \
     /usr/lib/modules-load.d/uru-handheld.conf \
     /usr/lib/udev/rules.d/60-block-scheduler.rules \

@@ -124,6 +124,11 @@ setcap cap_wake_alarm+ep /usr/bin/mxclockd
 # cannot run here (and Uru's session-control handles switching itself).
 systemctl --global disable steamos-manager-session-cleanup.service 2>/dev/null || true
 systemctl set-default graphical.target
+# Boot noise: no NFS mounts on a handheld (the target starts rpc.statd and rpcbind at boot; enable it
+# to mount NFS), and InputPlumber's IIO trigger module for polled IMUs, which this kernel does not
+# build and the RP6 does not need (its IMU reaches InputPlumber through the sensor hub, armada-ssc).
+systemctl disable nfs-client.target 2>/dev/null || true
+rm -f /usr/lib/modules-load.d/inputplumber-hrtimer.conf
 
 # Generate initramfs after os-release is configured so /etc/initrd-release
 # identifies Uru (and before 50-finalize.sh removes binutils).
