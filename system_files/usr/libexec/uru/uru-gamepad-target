@@ -1,0 +1,71 @@
+#!/usr/bin/bash
+# uru-gamepad-target {desktop|gamemode|auto}: which virtual pad InputPlumber publishes.
+# Game Mode keeps Armada's Steam-facing controller type (deck-uhid by default). That target is
+# hidraw-only, so outside Steam no SDL or evdev app sees a pad: desktop sessions get a standard
+# pad instead (xbox-series, or ds5 for gyro, from /etc/uru/gamepad.conf).
+set -u
+
+SERVICE=org.shadowblip.InputPlumber
+IFACE=org.shadowblip.Input.CompositeDevice
+CONF=${URU_GAMEPAD_CONF:-/etc/uru/gamepad.conf}
+CONTROLLER_TYPE=${URU_CONTROLLER_TYPE:-/usr/libexec/armada/controller-type}
+DEFAULT_USER=${URU_DEFAULT_USER:-armada}
+GAMEMODE_UNIT=gamescope-session-plus@steam.service
+
+desktop_target() {
+    local t=""
+    [[ -r "${CONF}" ]] && t=$(sed -n 's/^desktop_target=//p' "${CONF}" | tail -n 1)
+    case "${t}" in
+        xbox-series|xb360|ds5) echo "${t}" ;;
+        *) echo xbox-series ;;
+    esac
+}
+
+gamemode_target() {
+    local t=""
+    [[ -x "${CONTROLLER_TYPE}" ]] && t=$("${CONTROLLER_TYPE}" get 2>/dev/null)
+    echo "${t:-deck-uhid}"
+}
+
+gamemode_active() {
+    if [[ $(id -u) -eq 0 ]]; then
+        systemctl --user --machine="${DEFAULT_USER}@" -q is-active "${GAMEMODE_UNIT}" 2>/dev/null
+    else
+        systemctl --user -q is-active "${GAMEMODE_UNIT}" 2>/dev/null
+    fi
+}
+
+# The set Armada's controller-type sends (touchpad only beside the Xbox pads, which have none).
+targets_for() {
+    case "$1" in
+        xb360|xbox-series) echo "$1 keyboard mouse touchpad" ;;
+        *) echo "$1 keyboard mouse" ;;
+    esac
+}
+
+apply() {
+    local -a targets
+    read -ra targets <<< "$(targets_for "$1")"
+    local path ok=1
+    for path in $(busctl --system tree "${SERVICE}" 2>/dev/null \
+                  | grep -o '/org/shadowblip/InputPlumber/CompositeDevice[0-9]\+' | sort -u); do
+        busctl --system call "${SERVICE}" "${path}" "${IFACE}" SetTargetDevices \
+            as "${#targets[@]}" "${targets[@]}" >/dev/null 2>&1 && ok=0
+    done
+    return "${ok}"
+}
+
+case "${1:-}" in
+    desktop) target=$(desktop_target) ;;
+    gamemode) target=$(gamemode_target) ;;
+    auto) if gamemode_active; then target=$(gamemode_target); else target=$(desktop_target); fi ;;
+    *) echo "usage: $0 {desktop|gamemode|auto}" >&2; exit 2 ;;
+esac
+
+# The composite device appears a moment after InputPlumber's bus name (udev enumeration).
+for _ in $(seq 30); do
+    apply "${target}" && exit 0
+    sleep 0.5
+done
+echo "uru-gamepad-target: could not set ${target}" >&2
+exit 1

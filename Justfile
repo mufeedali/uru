@@ -18,7 +18,8 @@ check:
         system_files/usr/libexec/os-session-select \
         integrations/armada/overrides/usr/libexec/armada/session-control \
         system_files/usr/libexec/uru/uru-mechanix-display \
-        system_files/usr/libexec/uru/uru-session-stop; do
+        system_files/usr/libexec/uru/uru-session-stop \
+        system_files/usr/libexec/uru/uru-gamepad-target; do
         bash -n "$f"
     done
     ./scripts/check-armada-files.sh

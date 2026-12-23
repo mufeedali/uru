@@ -1,0 +1,12 @@
+[Unit]
+Description=Uru gamepad target for the desktop session
+PartOf=mechanix-session.target
+After=mechanix-session.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/uru/uru-gamepad-target desktop
+
+[Install]
+WantedBy=mechanix-session.target

@@ -1,0 +1,14 @@
+[Unit]
+Description=Uru gamepad target for the running session
+# Armada's controller-type puts its Steam type back on every InputPlumber start; run after it.
+After=inputplumber.service armada-controller-type.service
+PartOf=inputplumber.service
+ConditionVirtualization=!container
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/uru/uru-gamepad-target auto
+
+[Install]
+WantedBy=inputplumber.service
