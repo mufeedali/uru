@@ -66,17 +66,15 @@ decky_get() {  # <url> <sha256> <dest>
     sha256sum -c <<<"$2  $3"
 }
 decky_url=https://github.com/SteamDeckHomebrew/decky-loader
-for ui in webpack vite; do
-    tag_var="DECKY_${ui^^}_TAG"; sha_var="DECKY_${ui^^}_SHA256"
-    install -d -m 0755 "/usr/share/decky-loader/${ui}"
-    decky_get "${decky_url}/releases/download/${!tag_var}/PluginLoader-arm64" "${!sha_var}" \
-        "/usr/share/decky-loader/${ui}/PluginLoader"
-    chmod 0755 "/usr/share/decky-loader/${ui}/PluginLoader"
-    printf '%s\n' "${!tag_var}" >"/usr/share/decky-loader/${ui}/.loader.version"
-done
+# Only the Vite build: armada-decky-loader skips (and logs) a webpack Steam UI it has no loader for.
+install -d -m 0755 /usr/share/decky-loader/vite
+decky_get "${decky_url}/releases/download/${DECKY_TAG}/PluginLoader-arm64" "${DECKY_SHA256}" \
+    /usr/share/decky-loader/vite/PluginLoader
+chmod 0755 /usr/share/decky-loader/vite/PluginLoader
+printf '%s\n' "${DECKY_TAG}" >/usr/share/decky-loader/vite/.loader.version
 
 decky_service_tmp="$(mktemp)"
-decky_get "https://raw.githubusercontent.com/SteamDeckHomebrew/decky-loader/${DECKY_WEBPACK_TAG}/dist/plugin_loader-release.service" \
+decky_get "https://raw.githubusercontent.com/SteamDeckHomebrew/decky-loader/${DECKY_TAG}/dist/plugin_loader-release.service" \
     "${DECKY_SERVICE_SHA256}" "${decky_service_tmp}"
 sed -i 's#${HOMEBREW_FOLDER}#/var/home/armada/homebrew#g' "${decky_service_tmp}"
 install -D -m 0644 "${decky_service_tmp}" /etc/systemd/system/plugin_loader.service
