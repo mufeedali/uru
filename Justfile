@@ -21,7 +21,8 @@ check:
         system_files/usr/libexec/uru/uru-mechanix-display \
         system_files/usr/libexec/uru/uru-session-stop \
         system_files/usr/libexec/uru/uru-gamepad-target \
-        system_files/usr/libexec/uru/uru-gamemode-session; do
+        system_files/usr/libexec/uru/uru-gamemode-session \
+        system_files/usr/libexec/uru/uru-pwrkey-guard; do
         bash -n "$f"
     done
     ./scripts/check-armada-files.sh

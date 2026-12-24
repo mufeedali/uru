@@ -1,0 +1,16 @@
+#!/bin/sh
+# Arms the power-key suspend guard (kernel patch 2020) as soon as logind commits to a sleep, so a
+# press during the pre-sleep work cancels the suspend; any PMIC power key exposing it is covered.
+guard() {
+    for f in /sys/bus/platform/drivers/pm8941-pwrkey/*/suspend_guard; do
+        [ -w "$f" ] && echo "$1" > "$f" 2>/dev/null
+    done
+}
+guard 0
+gdbus monitor --system --dest org.freedesktop.login1 --object-path /org/freedesktop/login1 |
+while read -r line; do
+    case "$line" in
+        *Manager.PrepareForSleep\ \(true,\)*) guard 1 ;;
+        *Manager.PrepareForSleep\ \(false,\)*) guard 0 ;;
+    esac
+done
