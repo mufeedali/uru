@@ -24,11 +24,19 @@ hash_package() {
         return 1
     fi
 
+    local closure
+    closure=$(python3 "${packages_dir}/containerfile-closure.py" "${packages_dir}/Containerfile" "${pkg}") || return 1
     {
-        for shared in toolchain.env Containerfile build.sh; do
-            printf 'FILE %s\n' "${shared}"
-            sha256sum "${packages_dir}/${shared}" | awk '{print $1}'
-        done
+        # Only this package's stages, the ones they build on, and the context files they COPY.
+        printf 'FILE toolchain.env\n'
+        sha256sum "${packages_dir}/toolchain.env" | awk '{print $1}'
+        printf 'CONTAINERFILE\n'
+        grep -v '^CONTEXT ' <<<"${closure}" | sha256sum | awk '{print $1}'
+        while IFS= read -r rel; do
+            printf 'FILE %s\n' "${rel}"
+            sha256sum "${packages_dir}/${rel}" | awk '{print $1}'
+        done < <(sed -n 's/^CONTEXT //p' <<<"${closure}" | while IFS= read -r ctx; do
+                     (cd "${packages_dir}" && find "${ctx}" -type f) done | LC_ALL=C sort -u)
         while IFS= read -r rel; do
             printf 'FILE %s/%s\n' "${pkg}" "${rel}"
             sha256sum "${pkg_dir}/${rel}" | awk '{print $1}'
