@@ -1,15 +1,16 @@
 ---
 name: Packages
 
-# Builds Uru's native Fedora 44 Mechanix RPMs as content-hashed OCI package
-# stages (ghcr.io/<owner>/uru/pkg/<pkg>:<hash>), skipping unchanged packages.
+# Builds Uru's own package stages (kernel, Mechanix RPMs, ...) as content-hashed OCI images
+# (ghcr.io/<owner>/uru/pkg/<pkg>:<hash>). A plan job finds the packages whose hash is not
+# published yet; each of those builds in its own parallel job.
 
 on:
   workflow_call:
     outputs:
       build_args:
-        description: "PKG_REF=<image> lines for Uru's Mechanix package stages"
-        value: ${{ jobs.packages.outputs.build_args }}
+        description: "PKG_REF=<image> lines for Uru's package stages"
+        value: ${{ jobs.plan.outputs.build_args }}
   workflow_dispatch:
 
 permissions:
@@ -17,9 +18,65 @@ permissions:
   packages: write
 
 jobs:
-  packages:
-    name: Build changed packages
+  plan:
+    name: Plan package builds
     runs-on: ubuntu-24.04-arm
+    outputs:
+      build_args: ${{ steps.plan.outputs.build_args }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      any: ${{ steps.plan.outputs.any }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install container tools
+        run: |
+          set -euxo pipefail
+          command -v skopeo >/dev/null || { sudo apt-get update && sudo apt-get install -y skopeo; }
+
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | skopeo login -u "${{ github.actor }}" --password-stdin ghcr.io
+
+      - name: Find unpublished packages
+        id: plan
+        run: |
+          set -euo pipefail
+          owner="${{ github.repository_owner }}"
+          image_name="${{ github.event.repository.name }}"
+          pkg_repo="ghcr.io/${owner,,}/${image_name,,}/pkg"
+          build_args=""
+          todo="[]"
+
+          while read -r pkg hash; do
+            ref="${pkg_repo}/${pkg}:${hash}"
+            var="$(printf '%s' "${pkg}" | tr '[:lower:]-' '[:upper:]_')_REF"
+            build_args+="${var}=${ref}"$'\n'
+            if skopeo inspect --raw "docker://${ref}" >/dev/null 2>&1; then
+              echo "::notice::${pkg} already built (${hash})"
+            else
+              echo "::notice::${pkg} needs building (${hash})"
+              todo=$(jq -c --arg p "${pkg}" --arg h "${hash}" --arg r "${ref}" \
+                '. + [{pkg: $p, hash: $h, ref: $r}]' <<<"${todo}")
+            fi
+          done < <(packages/package-hash.sh --all)
+
+          {
+            echo 'build_args<<BUILD_ARGS_EOF'
+            printf '%s' "${build_args}"
+            echo 'BUILD_ARGS_EOF'
+            echo "matrix=$(jq -c '{include: .}' <<<"${todo}")"
+            echo "any=$(jq -r 'if length > 0 then "true" else "false" end' <<<"${todo}")"
+          } >> "${GITHUB_OUTPUT}"
+          echo "### Uru packages to build: $(jq -r 'map(.pkg) | join(", ")' <<<"${todo}")" >> "${GITHUB_STEP_SUMMARY}"
+
+  build:
+    name: Build ${{ matrix.pkg }}
+    needs: plan
+    if: needs.plan.outputs.any == 'true'
+    runs-on: ubuntu-24.04-arm
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -38,60 +95,56 @@ jobs:
       - name: Log in to GHCR
         run: echo "${{ secrets.GITHUB_TOKEN }}" | buildah login -u "${{ github.actor }}" --password-stdin ghcr.io
 
-      - name: Build changed packages
-        id: build
+      # The kernel's compile cache outlives the runner: a patch-only change recompiles what it touches.
+      - name: Restore kernel ccache
+        if: matrix.pkg == 'kernel'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ccache-kernel
+          key: kernel-ccache-${{ matrix.hash }}
+          restore-keys: kernel-ccache-
+
+      - name: Build and push ${{ matrix.pkg }}
         run: |
           set -euxo pipefail
           source packages/toolchain.env
           owner="${{ github.repository_owner }}"
           image_name="${{ github.event.repository.name }}"
-          pkg_repo="ghcr.io/${owner,,}/${image_name,,}/pkg"
-          build_args=""
-          changed=0
+          cache_repo="ghcr.io/${owner,,}/${image_name,,}/buildcache/${{ matrix.pkg }}"
+          extra=()
+          if [ "${{ matrix.pkg }}" = kernel ]; then
+            mkdir -p "${RUNNER_TEMP}/ccache-kernel"
+            extra+=(--volume "${RUNNER_TEMP}/ccache-kernel:/ccache-ci")
+          fi
 
-          while read -r pkg hash; do
-            ref="${pkg_repo}/${pkg}:${hash}"
-            var="$(printf '%s' "${pkg}" | tr '[:lower:]-' '[:upper:]_')_REF"
-            build_args+="${var}=${ref}"$'\n'
+          buildah build \
+            -f packages/Containerfile \
+            --target "${{ matrix.pkg }}" \
+            --layers \
+            --cache-from "${cache_repo}" \
+            --cache-to "${cache_repo}" \
+            --build-arg "BASE_IMAGE=${BASE_IMAGE}" \
+            --build-arg "NFPM_VERSION=${NFPM_VERSION}" \
+            --build-arg "NFPM_SHA256=${NFPM_SHA256}" \
+            "${extra[@]}" \
+            -t "${{ matrix.ref }}" \
+            packages/
 
-            if skopeo inspect --raw "docker://${ref}" >/dev/null 2>&1; then
-              echo "::notice::${pkg} already built (${hash})"
-              continue
-            fi
-            echo "::notice::${pkg} needs building (${hash})"
-            changed=$((changed + 1))
-            cache_repo="ghcr.io/${owner,,}/${image_name,,}/buildcache/${pkg}"
-
-            buildah build \
-              -f packages/Containerfile \
-              --target "${pkg}" \
-              --layers \
-              --cache-from "${cache_repo}" \
-              --cache-to "${cache_repo}" \
-              --build-arg "BASE_IMAGE=${BASE_IMAGE}" \
-              --build-arg "NFPM_VERSION=${NFPM_VERSION}" \
-              --build-arg "NFPM_SHA256=${NFPM_SHA256}" \
-              -t "${ref}" \
-              packages/
-
-            if skopeo inspect --raw "docker://${ref}" >/dev/null 2>&1; then
-              echo "::warning::${ref} already published, skipping push"
-            else
-              buildah push "${ref}"
-            fi
-            {
-              echo "### \`${pkg}\` published"
-              echo '```'
-              echo "${ref}"
-              echo '```'
-            } >> "${GITHUB_STEP_SUMMARY}"
-          done < <(packages/package-hash.sh --all)
-
+          if skopeo inspect --raw "docker://${{ matrix.ref }}" >/dev/null 2>&1; then
+            echo "::warning::${{ matrix.ref }} already published, skipping push"
+          else
+            buildah push "${{ matrix.ref }}"
+          fi
           {
-            echo 'build_args<<BUILD_ARGS_EOF'
-            printf '%s' "${build_args}"
-            echo 'BUILD_ARGS_EOF'
-          } >> "${GITHUB_OUTPUT}"
-          echo "### Mechanix packages rebuilt: ${changed}" >> "${GITHUB_STEP_SUMMARY}"
-    outputs:
-      build_args: ${{ steps.build.outputs.build_args }}
+            echo "### \`${{ matrix.pkg }}\` published"
+            echo '```'
+            echo "${{ matrix.ref }}"
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Save kernel ccache
+        if: always() && matrix.pkg == 'kernel'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ccache-kernel
+          key: kernel-ccache-${{ matrix.hash }}
