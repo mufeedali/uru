@@ -36,6 +36,9 @@ class UsbSshTest(unittest.TestCase):
     def test_usb_signaller_and_build_wiring(self):
         cfg = (SYSTEM / "etc/usb-signaller/usb-signaller.toml").read_text()
         self.assertIn('default_mode = "developer_mode"', cfg)
+        # 1D6B:0103 is link-local only in systemd's hwdb; hosts must lease DHCP.
+        for section in ("[developer_mode]", "[tethering_mode]"):
+            self.assertIn(section + "\nid_product = 0x0104", cfg)
 
         service = (SYSTEM / "usr/lib/systemd/system/usb-signaller-developer-mode.service").read_text()
         self.assertIn(

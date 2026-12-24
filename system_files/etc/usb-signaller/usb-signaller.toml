@@ -1,2 +1,10 @@
 [main]
 default_mode = "developer_mode"
+
+# systemd's hwdb tags the default 1D6B:0103 link-local only, so recent NetworkManager hosts never
+# take a DHCP lease; 0104 (multifunction composite gadget) gets a normal wired link.
+[developer_mode]
+id_product = 0x0104
+
+[tethering_mode]
+id_product = 0x0104
