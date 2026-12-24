@@ -26,8 +26,12 @@ check:
         bash -n "$f"
     done
     ./scripts/check-armada-files.sh
-    ( source armada.env; armada="${ARMADA_COMMIT}"; source packages/kernel/PIN.env
-      [[ "${COMMIT}" == "${armada}" ]] || { echo "packages/kernel/PIN.env COMMIT ${COMMIT} != ARMADA_COMMIT ${armada}" >&2; exit 1; } )
+    # Stages built from an Armada recipe follow the Armada pin.
+    for pin in packages/*/PIN.env; do
+      ( source armada.env; armada="${ARMADA_COMMIT}"; source "${pin}"
+        [[ "${REPO:-}" != *armada-os/armada* || "${COMMIT}" == "${armada}" ]] \
+          || { echo "${pin} COMMIT ${COMMIT} != ARMADA_COMMIT ${armada}" >&2; exit 1; } )
+    done
     jq . system_files/etc/containers/policy.json >/dev/null
     packages/package-hash.sh --all
     echo "All checks passed."

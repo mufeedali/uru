@@ -139,6 +139,7 @@ COPY --from=oo7-build /rpms/ /
 
 # kernel (Armada's kernel recipe at the Armada pin plus Uru's layer, packages/kernel/uru)
 FROM ${BASE_IMAGE} AS kernel-build
+COPY lib /build/packages/lib
 COPY kernel /build/packages/kernel
 RUN --mount=type=cache,id=uru-ccache-kernel,target=/ccache bash /build/packages/kernel/build.sh
 
@@ -153,3 +154,4 @@ RUN uru-build-pkg audio-topology
 
 FROM scratch AS audio-topology
 COPY --from=audio-topology-build /rpms/ /
+

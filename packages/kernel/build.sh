@@ -7,21 +7,7 @@ stage=/build/packages/kernel
 # shellcheck source=/dev/null
 source "${stage}/PIN.env"
 
-dnf -y install git
-src=/build/armada
-rm -rf "${src}"
-git init -q "${src}"
-git -C "${src}" remote add origin "${REPO}"
-git -C "${src}" sparse-checkout set --no-cone /packages/kernel/
-for attempt in 1 2 3 4 5; do
-    git -C "${src}" fetch --depth 1 --filter=blob:none origin "${COMMIT}" && break
-    [[ "${attempt}" -lt 5 ]] || { echo "ERROR: failed to fetch ${REPO} @ ${COMMIT}" >&2; exit 1; }
-    sleep $((attempt * 3))
-done
-git -C "${src}" checkout -q FETCH_HEAD
-
-rm -rf /work
-cp -a "${src}/packages/kernel" /work
+bash /build/packages/lib/fetch-armada-recipe.sh "${REPO}" "${COMMIT}" kernel /work
 uru="${stage}/uru"
 series=/work/patches/series
 
@@ -60,5 +46,5 @@ export KBUILD_BUILD_USER=uru
 
 # A RUN commits its whole diff: keep only the artifacts, not the build tree (as Armada's scrub).
 find /work -mindepth 1 -maxdepth 1 ! -name out -exec rm -rf {} +
-rm -rf /build/armada /root/.cache /var/cache/dnf /var/cache/libdnf5
+rm -rf /root/.cache /var/cache/dnf /var/cache/libdnf5
 find /tmp -mindepth 1 -delete 2>/dev/null || true
