@@ -54,4 +54,11 @@ cat "${uru}/config.overrides" >> /work/config/armada-kernel.config.overrides
 
 cd /work
 export KBUILD_BUILD_USER=uru
+# CI mounts a ccache it keeps between runs here; local builds use the stage's cache mount.
+[[ -d /ccache-ci ]] && export CCACHE_DIR=/ccache-ci
 ./build.sh
+
+# A RUN commits its whole diff: keep only the artifacts, not the build tree (as Armada's scrub).
+find /work -mindepth 1 -maxdepth 1 ! -name out -exec rm -rf {} +
+rm -rf /build/armada /root/.cache /var/cache/dnf /var/cache/libdnf5
+find /tmp -mindepth 1 -delete 2>/dev/null || true
