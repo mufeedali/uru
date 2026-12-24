@@ -5,7 +5,6 @@
 # etc — system and network configuration
 etc/NetworkManager/conf.d/22-wifi-mac-addr.conf
 etc/NetworkManager/conf.d/99-armada-dhcp-timeout.conf
-etc/NetworkManager/conf.d/99-valve-wifi-backend.conf
 etc/NetworkManager/ignore-sleep
 etc/UPower/UPower.conf.d/70-armada-low-battery.conf
 etc/containers/registries.conf.d/50-armada-migration.conf

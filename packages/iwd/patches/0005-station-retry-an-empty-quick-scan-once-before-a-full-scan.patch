@@ -1,0 +1,85 @@
+From: Mufeed Ali <me@mufeed.dev>
+Subject: [PATCH] station: retry an empty quick scan once before a full scan
+
+A quick scan is a short passive listen on the recently used channels. When it
+finds no candidate, station goes straight to AUTOCONNECT_FULL, whose first step
+is a passive scan of every allowed channel: ~10 s on a WCN7850 (ath12k), which
+stays on the world regulatory domain and so scans passively on 5 and 6 GHz.
+
+After resume, that WCN7850 sometimes ends the quick scan's 150 ms dwell early
+(72-91 ms, with the AP beaconing on that channel) and the reconnect takes the
+full ~10 s; the same scan a moment later finds the AP. Repeat an empty quick scan
+once, ~200 ms, before falling back. The retry is started from the destroy
+callback, after the finished request has released quick_scan_id, so a later
+cancel still finds it.
+
+Drop when upstream iwd retries (or extends) an empty quick scan.
+---
+--- a/src/station.c
++++ b/src/station.c
+@@ -147,6 +147,8 @@
+ 	bool scanning : 1;
+ 	bool autoconnect : 1;
+ 	bool autoconnect_can_start : 1;
++	bool quick_scan_retried : 1;
++	bool quick_scan_retry_pending : 1;
+ 	bool netconfig_after_roam : 1;
+ };
+ 
+@@ -1575,6 +1577,22 @@
+ 	station->autoconnect_can_start = true;
+ 	station_autoconnect_start(station);
+ 
++	/*
++	 * A quick scan is a short passive listen on a few channels, and a
++	 * beacon missed there (a busy channel, or firmware ending the dwell
++	 * early, as on a WCN7850 just after resume) would otherwise cost a
++	 * passive full scan, ~10 s with 6 GHz in the mix. Listen once more
++	 * first. The retry starts from the destroy callback, once this
++	 * request no longer owns quick_scan_id.
++	 */
++	if (station->state == STATION_STATE_AUTOCONNECT_QUICK &&
++			!station->quick_scan_retried) {
++		l_debug("Quick scan found no candidates, retrying once");
++		station->quick_scan_retried = true;
++		station->quick_scan_retry_pending = true;
++		return true;
++	}
++
+ done:
+ 	if (station->state == STATION_STATE_AUTOCONNECT_QUICK)
+ 		/*
+@@ -1604,11 +1622,24 @@
+ 	station_property_set_scanning(station, true);
+ }
+ 
++static int station_quick_scan_trigger(struct station *station);
++
+ static void station_quick_scan_destroy(void *userdata)
+ {
+ 	struct station *station = userdata;
+ 
+ 	station->quick_scan_id = 0;
++
++	if (!station->quick_scan_retry_pending)
++		return;
++
++	station->quick_scan_retry_pending = false;
++
++	if (station->state != STATION_STATE_AUTOCONNECT_QUICK)
++		return;
++
++	if (station_quick_scan_trigger(station) < 0)
++		station_enter_state(station, STATION_STATE_AUTOCONNECT_FULL);
+ }
+ 
+ static int station_quick_scan_trigger(struct station *station)
+@@ -1765,6 +1796,8 @@
+ 
+ 	switch (state) {
+ 	case STATION_STATE_AUTOCONNECT_QUICK:
++		station->quick_scan_retried = false;
++		station->quick_scan_retry_pending = false;
+ 		ret = station_quick_scan_trigger(station);
+ 		if (ret == 0 || ret == -EAGAIN)
+ 			break;

@@ -2,7 +2,7 @@
 set -euxo pipefail
 
 # ---------------------------------------------------------------------------
-# 1. Uru's native Fedora 44 Mechanix & oo7 stages
+# 1. Uru's own Fedora 44 package stages (Mechanix, oo7, audio topology, iwd)
 # ---------------------------------------------------------------------------
 dnf5 -y install --setopt=install_weak_deps=False \
     /packages/mechanix-comp/*.rpm \
@@ -13,7 +13,8 @@ dnf5 -y install --setopt=install_weak_deps=False \
     /packages/mxconfig/*.rpm \
     /packages/mxpowerd/*.rpm \
     /packages/oo7/*.rpm \
-    /packages/audio-topology/*.rpm
+    /packages/audio-topology/*.rpm \
+    /packages/iwd/*.rpm
 
 mxpin_stat=$(stat -c '%U:%G %a' /usr/libexec/mechanix/mxpin)
 if [[ "${mxpin_stat}" != "mxpin:root 4555" ]]; then

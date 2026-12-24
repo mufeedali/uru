@@ -1,0 +1,105 @@
+#!/usr/bin/python3
+"""Give iwd every NetworkManager Wi-Fi profile whose secret NM stores itself.
+
+With the iwd backend NetworkManager leaves autoconnect to iwd, which only knows networks it has
+joined, and NM will not hand iwd the stored PSK of a profile that connected before (it assumes iwd
+saved it). Profiles from the wpa_supplicant days would never reconnect, so write them into iwd's
+store. Existing iwd files are left alone; enterprise and agent-owned secrets are skipped.
+"""
+
+import configparser
+import os
+import re
+import sys
+from pathlib import Path
+
+NM_DIR = Path(os.environ.get("URU_NM_CONNECTIONS", "/etc/NetworkManager/system-connections"))
+IWD_DIR = Path(os.environ.get("URU_IWD_STATE", "/var/lib/iwd"))
+
+
+def keyfile_unescape(value):
+    return re.sub(r"\\(.)", lambda m: {"s": " ", "n": "\n", "t": "\t", "r": "\r"}.get(m.group(1), m.group(1)), value)
+
+
+def ssid_bytes(raw):
+    # Keyfile SSIDs are plain strings or byte lists like "75;114;117;".
+    if re.fullmatch(r"(\d{1,3};)+\d{0,3}", raw):
+        return bytes(int(b) for b in raw.split(";") if b)
+    return keyfile_unescape(raw).encode()
+
+
+def iwd_filename(ssid, kind):
+    if all(chr(c).isascii() and (chr(c).isalnum() or chr(c) in "-_ ") for c in ssid):
+        return f"{ssid.decode()}.{kind}"
+    return f"={ssid.hex()}.{kind}"
+
+
+def iwd_profile(cfg):
+    """(filename, contents) for one NM keyfile, or None when it is not ours to seed."""
+    if cfg.get("connection", "type", fallback="") not in ("wifi", "802-11-wireless"):
+        return None
+    if cfg.get("wifi", "mode", fallback="infrastructure") != "infrastructure":
+        return None
+    raw_ssid = cfg.get("wifi", "ssid", fallback="")
+    if not raw_ssid:
+        return None
+    ssid = ssid_bytes(raw_ssid)
+    if not 0 < len(ssid) <= 32:
+        return None
+
+    key_mgmt = cfg.get("wifi-security", "key-mgmt", fallback="")
+    lines = []
+    if key_mgmt in ("wpa-psk", "sae"):
+        if cfg.get("wifi-security", "psk-flags", fallback="0") != "0":
+            return None
+        psk = keyfile_unescape(cfg.get("wifi-security", "psk", fallback=""))
+        if re.fullmatch(r"[0-9a-fA-F]{64}", psk):
+            lines += ["[Security]", f"PreSharedKey={psk}"]
+        elif 8 <= len(psk.encode()) <= 63:
+            lines += ["[Security]", f"Passphrase={psk}"]
+        else:
+            return None
+        kind = "psk"
+    elif not key_mgmt and not cfg.has_section("wifi-security"):
+        kind = "open"
+    else:
+        return None
+
+    settings = []
+    if cfg.get("wifi", "hidden", fallback="false") == "true":
+        settings.append("Hidden=true")
+    if cfg.get("connection", "autoconnect", fallback="true") == "false":
+        settings.append("AutoConnect=false")
+    if settings:
+        lines += ["[Settings]", *settings]
+    return iwd_filename(ssid, kind), "\n".join(lines) + "\n"
+
+
+def main():
+    if not NM_DIR.is_dir():
+        return 0
+    IWD_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for path in sorted(NM_DIR.glob("*.nmconnection")):
+        cfg = configparser.ConfigParser(interpolation=None, strict=False, delimiters=("=",))
+        cfg.optionxform = str
+        try:
+            cfg.read(path, encoding="utf-8")
+            profile = iwd_profile(cfg)
+        except (configparser.Error, UnicodeError, ValueError) as err:
+            print(f"uru-iwd-seed: skipping {path.name}: {err}", file=sys.stderr)
+            continue
+        if not profile:
+            continue
+        name, contents = profile
+        target = IWD_DIR / name
+        if target.exists():
+            continue
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            out.write(contents)
+        print(f"uru-iwd-seed: {path.name} -> {name}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

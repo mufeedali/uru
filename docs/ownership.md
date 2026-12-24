@@ -26,7 +26,7 @@ All 31 stages resolved by `scripts/resolve-armada-refs.sh` are `ARMADA-TEMP`; `k
 | `inputplumber` | Controller daemon | `UPSTREAM-BUILD`; RP6 data `OWN` |
 | `libssc`, `hexagonrpc`, `fastrpc` | Sensor/cDSP stack | `UPSTREAM-BUILD`; RP6 data `OWN` |
 | `steamos-manager` | SteamOS session/power D-Bus | Uru stage `packages/steamos-manager`: Armada's recipe at the pin, its wpa_supplicant pin replaced by never switching the Wi-Fi backend |
-| `networkmanager`, `wpa_supplicant`, `wireplumber` | Suspend/audio patches | `UPSTREAM-BUILD`/Fedora + minimal patches |
+| `networkmanager`, `wpa_supplicant`, `wireplumber` | Suspend/audio patches; wpa_supplicant unused since Uru's Wi-Fi backend is iwd (Uru stage `packages/iwd`) | `UPSTREAM-BUILD`/Fedora + minimal patches; `wpa_supplicant` → `DROP` |
 | `scx-scheds` | Scheduler binaries | `UPSTREAM-BUILD` or `DROP` |
 | `jupiter-hw-support` | Storage/system helpers | trim to RP6 `OWN` or `DROP` |
 | `mesa-android` | Waydroid vendor Mesa | `UPSTREAM-BUILD` or `DROP` |

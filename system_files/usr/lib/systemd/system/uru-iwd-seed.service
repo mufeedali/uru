@@ -1,0 +1,7 @@
+[Unit]
+Description=Give iwd the Wi-Fi networks NetworkManager knows
+Before=iwd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/uru/uru-iwd-seed
