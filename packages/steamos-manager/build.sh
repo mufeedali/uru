@@ -19,6 +19,20 @@ for p in "${stage}"/uru/patches/*.patch; do
     cp "${p}" /work/patches/
 done
 
+# GitLab 403s archive downloads from CI; spectool keeps a Source0 that is already there.
+commit=$(source /work/BASE.env && echo "${COMMIT}")
+src=$(mktemp -d)
+git init -q "${src}"
+for attempt in 1 2 3 4 5; do
+    git -C "${src}" fetch --depth 1 https://gitlab.steamos.cloud/holo/steamos-manager.git "${commit}" && break
+    [[ "${attempt}" -lt 5 ]] || { echo "ERROR: failed to fetch steamos-manager @ ${commit}" >&2; exit 1; }
+    sleep $((attempt * 3))
+done
+mkdir -p /tmp/rpmbuild/SOURCES
+git -C "${src}" archive --format=tar.gz --prefix="steamos-manager-${commit}/" \
+    -o "/tmp/rpmbuild/SOURCES/steamos-manager-${commit}.tar.gz" FETCH_HEAD
+rm -rf "${src}"
+
 cd /work
 ./build.sh
 
