@@ -1,0 +1,53 @@
+From de0ab2cbb3edbe92de0ecd59af9f06bd26990704 Mon Sep 17 00:00:00 2001
+From: shuuri-labs <61762328+shuuri-labs@users.noreply.github.com>
+Date: Sat, 3 Oct 2026 00:56:12 +0200
+Subject: [PATCH 3/6] wifi: Never switch the backend
+
+Changing it disables the other backend's unit and restarts NetworkManager.
+Steam asks for one on every launch, so ignore the request and keep
+reporting whatever NetworkManager is configured for (iwd on Uru).
+---
+ steamos-manager/src/wifi.rs | 23 ++++++++++++++++++++---
+ 1 file changed, 20 insertions(+), 3 deletions(-)
+
+diff --git a/steamos-manager/src/wifi.rs b/steamos-manager/src/wifi.rs
+index 5bf8099..a685881 100644
+--- a/steamos-manager/src/wifi.rs
++++ b/steamos-manager/src/wifi.rs
+@@ -377,9 +377,10 @@ pub(crate) async fn get_wifi_backend() -> Result<WifiBackend> {
+ }
+ 
+ pub(crate) async fn set_wifi_backend(backend: WifiBackend) -> Result<()> {
+-    let mut settings = get_nm_settings().await?;
+-    settings.backend = backend;
+-    set_nm_settings(settings, true).await
++    // Uru's backend is iwd. A switch disables the running backend's unit and bounces
++    // NetworkManager, and Steam asks for one on every launch.
++    debug!("Ignoring request to switch the wifi backend to {backend}");
++    Ok(())
+ }
+ 
+ pub(crate) async fn list_wifi_interfaces() -> Result<Vec<String>> {
+@@ -621,6 +622,22 @@ mod test {
+         );
+     }
+ 
++    #[tokio::test]
++    async fn test_set_wifi_backend_is_noop() {
++        let _h = testing::start();
++
++        create_dir_all(path(WIFI_BACKEND_PATHS.last().unwrap()))
++            .await
++            .expect("create_dir_all");
++
++        // No systemd mocks are registered, so any unit change would fail the test.
++        set_wifi_backend(WifiBackend::WPASupplicant)
++            .await
++            .expect("set_wifi_backend");
++
++        assert!(!try_exists(path(WIFI_BACKEND_FILE)).await.unwrap());
++    }
++
+     #[tokio::test]
+     async fn test_set_nm_settings_no_restart() {
+         let mut h = testing::start();

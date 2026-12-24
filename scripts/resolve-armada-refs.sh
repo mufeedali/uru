@@ -42,7 +42,6 @@ armada_pkgs=(
     libssc
     hexagonrpc
     fastrpc
-    steamos-manager
     networkmanager
     wpa_supplicant
     wireplumber

@@ -11,7 +11,7 @@ Status: 2026-12-24 against Armada `ace4239ce689e4dc24eea1dca7f45684eb9e9702` (`A
 
 ## Armada package stages
 
-All 32 stages resolved by `scripts/resolve-armada-refs.sh` are `ARMADA-TEMP`.
+All 31 stages resolved by `scripts/resolve-armada-refs.sh` are `ARMADA-TEMP`; `kernel` and `steamos-manager` are Uru stages built from Armada's recipes at the pin.
 
 | Stage | RP6 role | Next owner / exit |
 |---|---|---|
@@ -25,7 +25,7 @@ All 32 stages resolved by `scripts/resolve-armada-refs.sh` are `ARMADA-TEMP`.
 | `protontricks` | Prefix helper | `UPSTREAM-BUILD` or `DROP` |
 | `inputplumber` | Controller daemon | `UPSTREAM-BUILD`; RP6 data `OWN` |
 | `libssc`, `hexagonrpc`, `fastrpc` | Sensor/cDSP stack | `UPSTREAM-BUILD`; RP6 data `OWN` |
-| `steamos-manager` | SteamOS session/power D-Bus | `UPSTREAM-BUILD`; verify without SDDM |
+| `steamos-manager` | SteamOS session/power D-Bus | Uru stage `packages/steamos-manager`: Armada's recipe at the pin, its wpa_supplicant pin replaced by never switching the Wi-Fi backend |
 | `networkmanager`, `wpa_supplicant`, `wireplumber` | Suspend/audio patches | `UPSTREAM-BUILD`/Fedora + minimal patches |
 | `scx-scheds` | Scheduler binaries | `UPSTREAM-BUILD` or `DROP` |
 | `jupiter-hw-support` | Storage/system helpers | trim to RP6 `OWN` or `DROP` |

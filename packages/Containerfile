@@ -155,3 +155,11 @@ RUN uru-build-pkg audio-topology
 FROM scratch AS audio-topology
 COPY --from=audio-topology-build /rpms/ /
 
+# steamos-manager (Armada's recipe at the Armada pin, with uru/patches replacing Armada's)
+FROM ${BASE_IMAGE} AS steamos-manager-build
+COPY lib /build/packages/lib
+COPY steamos-manager /build/packages/steamos-manager
+RUN bash /build/packages/steamos-manager/build.sh
+
+FROM scratch AS steamos-manager
+COPY --from=steamos-manager-build /work/out/ /rpms/
