@@ -3,6 +3,8 @@
 # Most come from Picnic (its numbers kept); 0507 and 1080 are the Pocknix patches they build on.
 
 # --- common ---
+# Build only the Qualcomm platforms (a port to another SoC family re-adds its ARCH_ line).
+0001-arm64-defconfig-qualcomm-platforms-only.patch
 # Power key: drop the wake press; a press while a suspend is starting cancels it (on Armada's lid gate).
 1080-input-pm8941-pwrkey-do-not-report-the-wake-press.patch
 2020-input-pm8941-pwrkey-a-press-during-suspend-cancels-it.patch
