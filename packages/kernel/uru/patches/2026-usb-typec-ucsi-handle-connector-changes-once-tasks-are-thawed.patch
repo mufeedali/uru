@@ -1,0 +1,43 @@
+From d5fdfe47cf03e4c46c1c021229615ffb46d3d82a Mon Sep 17 00:00:00 2001
+From: Mufeed Ali <me@mufeed.dev>
+Date: Thu, 24 Dec 2026 11:28:03 +0530
+Subject: [PATCH] usb: typec: ucsi: handle connector changes once tasks are
+ thawed
+
+pmic_glink delivers UCSI notifications from an IRQF_NO_SUSPEND interrupt,
+so a connector change reported as the system resumes is handled while
+devices are still resuming. On the Retroid Pocket 6 (SM8550, dwc3-qcom,
+Type-C through UCSI over pmic_glink) a charger attached across a sleep is
+re-reported early in resume; ucsi_handle_connector_change() sets the USB
+role, dwc3-qcom's role notifier runtime-resumes the controller, which its
+resume_early has just made possible, and dwc3_pm_resume() then runs
+dwc3_core_init() over the already initialised core. Each PHY's phy_init()
+and phy_power_on() counts go to 2 for one initialisation, later exits only
+decrement them, and the PHYs are never initialised again: after a sleep
+that loses their state, dwc3's core soft reset times out ("DWC3 controller
+soft reset failed", -110) and USB stays down until reboot. A kprobe trace
+shows the kworker's dwc3_runtime_resume and core init during resume and
+the systemd-sleep dwc3_pm_resume after it.
+
+Queue the connector change work on system_freezable_wq, so it runs after
+devices have resumed and tasks are thawed. Notifications themselves, which
+also complete UCSI commands, are still handled as they arrive.
+---
+ drivers/usb/typec/ucsi/ucsi.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/usb/typec/ucsi/ucsi.c b/drivers/usb/typec/ucsi/ucsi.c
+index 0051672db..7939862c1 100644
+--- a/drivers/usb/typec/ucsi/ucsi.c
++++ b/drivers/usb/typec/ucsi/ucsi.c
+@@ -1572,8 +1572,9 @@ void ucsi_connector_change(struct ucsi *ucsi, u8 num)
+ 
+ 	con = &ucsi->connector[num - 1];
+ 
++	/* A role switch mid-resume would initialise the controller twice. */
+ 	if (!test_and_set_bit(EVENT_PENDING, &ucsi->flags))
+-		schedule_work(&con->work);
++		queue_work(system_freezable_wq, &con->work);
+ }
+ EXPORT_SYMBOL_GPL(ucsi_connector_change);
+ 

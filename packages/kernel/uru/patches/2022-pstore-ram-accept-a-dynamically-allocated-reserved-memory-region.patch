@@ -1,0 +1,67 @@
+From 8a2ceaf96b085682dde11c05bbd7c5d94c7f4b3d Mon Sep 17 00:00:00 2001
+From: Mufeed Ali <me@mufeed.dev>
+Date: Thu, 24 Dec 2026 11:28:02 +0530
+Subject: [PATCH] pstore/ram: accept a dynamically allocated reserved-memory
+ region
+
+A /reserved-memory child with only size and alloc-ranges, which the
+reserved-memory core places itself at boot, has no reg, so the platform
+device it gets carries no memory resource and ramoops refused it ("failed to
+locate DT /reserved-memory resource"). Qualcomm's own device trees describe
+ramoops this way (2 MiB anywhere in DDR), which leaves the placement to the
+kernel instead of a fixed address that has to be proven free on every board.
+
+Fall back to the region the reserved-memory core recorded for the node when
+the device has no resource. A region with reg is handled as before.
+---
+ fs/pstore/ram.c | 22 +++++++++++++++-------
+ 1 file changed, 15 insertions(+), 7 deletions(-)
+
+diff --git a/fs/pstore/ram.c b/fs/pstore/ram.c
+index 2eb0d4fa2..e8a396c50 100644
+--- a/fs/pstore/ram.c
++++ b/fs/pstore/ram.c
+@@ -20,6 +20,7 @@
+ #include <linux/compiler.h>
+ #include <linux/of.h>
+ #include <linux/of_address.h>
++#include <linux/of_reserved_mem.h>
+ #include <linux/mm.h>
+ 
+ #include "internal.h"
+@@ -648,6 +649,7 @@ static int ramoops_parse_dt(struct platform_device *pdev,
+ {
+ 	struct device_node *of_node = pdev->dev.of_node;
+ 	struct device_node *parent_node;
++	struct reserved_mem *rmem;
+ 	struct resource *res;
+ 	u32 value;
+ 	int ret;
+@@ -655,14 +657,20 @@ static int ramoops_parse_dt(struct platform_device *pdev,
+ 	dev_dbg(&pdev->dev, "using Device Tree\n");
+ 
+ 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+-	if (!res) {
+-		dev_err(&pdev->dev,
+-			"failed to locate DT /reserved-memory resource\n");
+-		return -EINVAL;
++	if (res) {
++		pdata->mem_size = resource_size(res);
++		pdata->mem_address = res->start;
++	} else {
++		/* A dynamically allocated region has no resource. */
++		rmem = of_reserved_mem_lookup(of_node);
++		if (!rmem) {
++			dev_err(&pdev->dev,
++				"failed to locate DT /reserved-memory resource\n");
++			return -EINVAL;
++		}
++		pdata->mem_size = rmem->size;
++		pdata->mem_address = rmem->base;
+ 	}
+-
+-	pdata->mem_size = resource_size(res);
+-	pdata->mem_address = res->start;
+ 	/*
+ 	 * Setting "unbuffered" is deprecated and will be ignored if
+ 	 * "mem_type" is also specified.

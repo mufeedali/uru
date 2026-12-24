@@ -1,4 +1,34 @@
 # Uru kernel patches, applied after Armada's series; paths are relative to uru/patches/.
 # Group them per device ("# --- <device> ---"); generic fixes go under "# --- common ---".
+# Most come from Picnic (its numbers kept); 0507 and 1080 are the Pocknix patches they build on.
+
 # --- common ---
+# Power key: drop the wake press; a press while a suspend is starting cancels it (on Armada's lid gate).
+1080-input-pm8941-pwrkey-do-not-report-the-wake-press.patch
+2020-input-pm8941-pwrkey-a-press-during-suspend-cancels-it.patch
+# Wi-Fi: per-board 11d offload switch (DT); power the chip up after resume, not during it.
+0507-wifi-ath12k-skip-11d-scan-on-ayaneo-pocket-s-mini.patch
+2019-wifi-ath12k-power-up-on-the-next-hw-start-after-resume.patch
+# PCIe link-up time on resume.
+2018-PCI-dwc-poll-for-link-up-every-millisecond.patch
+2024-pci-qcom-honour-the-endpoint-power-on-latency-before-perst-release.patch
+# Resume work off the critical path, and an idle-wait skip on wake.
+2015-input-rsinput-run-the-MCU-re-init-after-resume-in-a-work-item.patch
+2016-input-edt-ft5x06-finish-power-off-resume-in-delayed-work.patch
+2017-drm-msm-a6xx-force-an-uninitialised-IFPC-GPU-off-without-the-idle-wait.patch
+2027-leds-htr3212-power-the-chip-up-on-first-use-not-at-resume.patch
+# USB and Type-C across sleep and aborted sleep.
+2021-usb-dwc3-qcom-leave-a-runtime-suspended-core-alone-after-an-aborted-suspend.patch
+2025-soc-qcom-pmic_glink-fix-device-access-from-worker-during-suspend.patch
+2026-usb-typec-ucsi-handle-connector-changes-once-tasks-are-thawed.patch
+# Internal mics (SoundWire highest port, tx-macro routes).
+2013-soundwire-qcom-allow-the-highest-numbered-port-to-be-allocated.patch
+2014-ASoC-codecs-lpass-tx-macro-fix-SWR_MIC10-11-routes-of-TX-SMIC-MUX0.patch
+# Crash log of a suspend that never comes back.
+2022-pstore-ram-accept-a-dynamically-allocated-reserved-memory-region.patch
+
+# --- sm8550 ---
+2010-pinctrl-qcom-sm8550-lpass-lpi-force-runtime-suspend-across-system-sleep.patch
+
 # --- retroid-pocket-6 ---
+2023-drm-panel-rp6-dcs-dimming.patch

@@ -1,0 +1,59 @@
+From f890c20fce20487a2de9368a69a0eae73dbadda3 Mon Sep 17 00:00:00 2001
+From: Mufeed Ali <me@mufeed.dev>
+Date: Thu, 24 Dec 2026 11:28:01 +0530
+Subject: [PATCH] PCI: dwc: poll for link-up every millisecond
+
+dw_pcie_wait_for_link() checks the link once and then sleeps
+PCIE_LINK_WAIT_SLEEP_MS (90 ms) between checks. Training completes within a
+few ms, so the first check usually just misses it and every link-up pays a
+full 90 ms sleep; on the RP6 (SM8550, WCN7850 on PCIe0) that is 94 ms of the
+370 ms the controller takes in every system resume.
+
+Poll every ms with read_poll_timeout() over the same overall budget
+(PCIE_LINK_WAIT_MAX_RETRIES * PCIE_LINK_WAIT_SLEEP_MS). The error paths after a
+timeout (Detect, Poll states, -ETIMEDOUT) are unchanged.
+
+Drop when upstream polls the link more finely.
+---
+ drivers/pci/controller/dwc/pcie-designware.c | 20 ++++++++++----------
+ 1 file changed, 10 insertions(+), 10 deletions(-)
+
+diff --git a/drivers/pci/controller/dwc/pcie-designware.c b/drivers/pci/controller/dwc/pcie-designware.c
+index ec4722ed9..8dd160f82 100644
+--- a/drivers/pci/controller/dwc/pcie-designware.c
++++ b/drivers/pci/controller/dwc/pcie-designware.c
+@@ -14,6 +14,7 @@
+ #include <linux/delay.h>
+ #include <linux/dma/edma.h>
+ #include <linux/gpio/consumer.h>
++#include <linux/iopoll.h>
+ #include <linux/ioport.h>
+ #include <linux/of.h>
+ #include <linux/of_address.h>
+@@ -767,17 +768,16 @@ const char *dw_pcie_ltssm_status_string(enum dw_pcie_ltssm ltssm)
+ int dw_pcie_wait_for_link(struct dw_pcie *pci)
+ {
+ 	u32 offset, val, ltssm;
+-	int retries;
++	bool up;
+ 
+-	/* Check if the link is up or not */
+-	for (retries = 0; retries < PCIE_LINK_WAIT_MAX_RETRIES; retries++) {
+-		if (dw_pcie_link_up(pci))
+-			break;
+-
+-		msleep(PCIE_LINK_WAIT_SLEEP_MS);
+-	}
+-
+-	if (retries >= PCIE_LINK_WAIT_MAX_RETRIES) {
++	/*
++	 * Check if the link is up or not. Training takes a few ms, so poll every
++	 * ms over the same overall budget: sleeping PCIE_LINK_WAIT_SLEEP_MS
++	 * between checks added up to 90 ms to every link-up, resume included.
++	 */
++	if (read_poll_timeout(dw_pcie_link_up, up, up, USEC_PER_MSEC,
++			      PCIE_LINK_WAIT_MAX_RETRIES * PCIE_LINK_WAIT_SLEEP_MS * USEC_PER_MSEC,
++			      false, pci)) {
+ 		/*
+ 		 * If the link is in Detect.Quiet or Detect.Active state, it
+ 		 * indicates that no device is detected.

@@ -1,0 +1,178 @@
+From 1e4d193203d273ee74fa735259f72dc84e79643d Mon Sep 17 00:00:00 2001
+From: Uru port <port@uru.invalid>
+Date: Thu, 24 Dec 2026 11:28:43 +0530
+Subject: [PATCH] input: pm8941-pwrkey: a press during suspend cancels it
+
+Getting into suspend takes a while after the press that asks for it: the
+desktop's power manager, logind's delay locks, systemd-sleep's hooks and the
+kernel's own sync and freeze run first, about 1.6 s on the RP6, with the panel
+already off after 0.4 s. A second press in that time means "stay awake", but
+the suspend goes ahead, and the press itself waits in the input queue until
+userspace thaws on the next wake, where it is read as "suspend now" and puts
+the device straight back to sleep.
+
+Guard the suspend instead: while it is under way, a press cancels it and is
+not reported. Before this device's suspend callback, the callback fails the
+suspend with -EBUSY; after it, pm_system_wakeup() aborts the remaining phases
+or wakes s2idle. The guard is armed at PM_SUSPEND_PREPARE, and userspace can
+arm it earlier through the new suspend_guard attribute, from the point it
+commits to the suspend (logind's PrepareForSleep), so that presses during its
+own pre-sleep work count too. PM_POST_SUSPEND disarms it, as does writing 0.
+
+The guard only arms on a wakeup-enabled key, the same condition as the wake
+IRQ. The release of a dropped press is dropped as well, as is any edge of the
+press that wakes the system, which the existing wake window then covers.
+
+Uru: rebased onto Armada's lid-gated driver; the cancel check runs before the lid gate is armed.
+---
+ drivers/input/misc/pm8941-pwrkey.c | 95 ++++++++++++++++++++++++++++++
+ 1 file changed, 95 insertions(+)
+
+diff --git a/drivers/input/misc/pm8941-pwrkey.c b/drivers/input/misc/pm8941-pwrkey.c
+index 11403b16a..52430c6f0 100644
+--- a/drivers/input/misc/pm8941-pwrkey.c
++++ b/drivers/input/misc/pm8941-pwrkey.c
+@@ -91,6 +91,10 @@ struct pm8941_pwrkey {
+ 	bool suspended;
+ 	bool drop_release;
+ 	ktime_t resume_time;
++	/* a suspend is under way: presses cancel it instead of being reported */
++	bool guard;
++	bool wake_pending;
++	struct notifier_block pm_notifier;
+ 	const struct pm8941_data *data;
+ 
+ 	bool lid_gate;
+@@ -198,6 +202,23 @@ static irqreturn_t pm8941_pwrkey_irq(int irq, void *_data)
+ 
+ 	sts &= pwrkey->data->status_bit;
+ 
++	/*
++	 * Pressed while the system is on its way into suspend: the user wants it
++	 * awake. Cancel the suspend (the suspend callback fails if this comes
++	 * before it, pm_system_wakeup() aborts or wakes it after) and do not
++	 * report the press, which would otherwise be read once userspace thaws
++	 * and put the device back to sleep.
++	 */
++	if (READ_ONCE(pwrkey->guard)) {
++		if (sts) {
++			WRITE_ONCE(pwrkey->wake_pending, true);
++			pm_system_wakeup();
++		}
++		pwrkey->drop_release = sts;
++		pwrkey->last_status = sts;
++		return IRQ_HANDLED;
++	}
++
+ 	/*
+ 	 * The press that wakes the system is not a key press: userspace reads it as
+ 	 * "suspend now" and puts the device straight back to sleep. Both its edges can
+@@ -290,6 +311,11 @@ static int pm8941_pwrkey_suspend(struct device *dev)
+ {
+ 	struct pm8941_pwrkey *pwrkey = dev_get_drvdata(dev);
+ 
++	if (device_may_wakeup(dev) && READ_ONCE(pwrkey->wake_pending)) {
++		dev_info(dev, "pressed during suspend, cancelling it\n");
++		return -EBUSY;
++	}
++
+ 	if (pwrkey->lid_gate)
+ 		WRITE_ONCE(pwrkey->lid, pm8941_pwrkey_get_lid(dev));
+ 
+@@ -323,6 +349,69 @@ static int pm8941_pwrkey_resume(struct device *dev)
+ 	return 0;
+ }
+ 
++/*
++ * The kernel's part of a suspend is guarded from its start; userspace can arm
++ * the guard earlier through suspend_guard, from when it commits to the suspend
++ * (logind's PrepareForSleep), so that presses during its own pre-sleep work
++ * count too. Every suspend attempt ends in PM_POST_SUSPEND, which disarms it.
++ */
++static int pm8941_pwrkey_pm_notify(struct notifier_block *nb,
++				   unsigned long action, void *data)
++{
++	struct pm8941_pwrkey *pwrkey = container_of(nb, struct pm8941_pwrkey,
++						    pm_notifier);
++
++	switch (action) {
++	case PM_SUSPEND_PREPARE:
++		if (device_may_wakeup(pwrkey->dev))
++			WRITE_ONCE(pwrkey->guard, true);
++		break;
++	case PM_POST_SUSPEND:
++		WRITE_ONCE(pwrkey->guard, false);
++		WRITE_ONCE(pwrkey->wake_pending, false);
++		break;
++	}
++
++	return NOTIFY_DONE;
++}
++
++static ssize_t suspend_guard_show(struct device *dev,
++				  struct device_attribute *attr, char *buf)
++{
++	struct pm8941_pwrkey *pwrkey = dev_get_drvdata(dev);
++
++	return sysfs_emit(buf, "%d\n", READ_ONCE(pwrkey->guard));
++}
++
++static ssize_t suspend_guard_store(struct device *dev,
++				   struct device_attribute *attr,
++				   const char *buf, size_t count)
++{
++	struct pm8941_pwrkey *pwrkey = dev_get_drvdata(dev);
++	bool guard;
++	int error;
++
++	error = kstrtobool(buf, &guard);
++	if (error)
++		return error;
++
++	if (guard && !device_may_wakeup(dev))
++		return -EOPNOTSUPP;
++
++	WRITE_ONCE(pwrkey->guard, guard);
++	if (!guard)
++		WRITE_ONCE(pwrkey->wake_pending, false);
++
++	return count;
++}
++static DEVICE_ATTR_RW(suspend_guard);
++
++static struct attribute *pm8941_pwrkey_attrs[] = {
++	&dev_attr_suspend_guard.attr,
++	NULL
++};
++ATTRIBUTE_GROUPS(pm8941_pwrkey);
++
+ static const struct dev_pm_ops pm8941_pwr_key_pm_ops = {
+ 	SYSTEM_SLEEP_PM_OPS(pm8941_pwrkey_suspend, pm8941_pwrkey_resume)
+ 	NOIRQ_SYSTEM_SLEEP_PM_OPS(NULL, pm8941_pwrkey_resume_noirq)
+@@ -500,6 +589,9 @@ static int pm8941_pwrkey_probe(struct platform_device *pdev)
+ 	platform_set_drvdata(pdev, pwrkey);
+ 	device_init_wakeup(&pdev->dev, wakeup);
+ 
++	pwrkey->pm_notifier.notifier_call = pm8941_pwrkey_pm_notify;
++	register_pm_notifier(&pwrkey->pm_notifier);
++
+ 	return 0;
+ }
+ 
+@@ -507,6 +599,8 @@ static void pm8941_pwrkey_remove(struct platform_device *pdev)
+ {
+ 	struct pm8941_pwrkey *pwrkey = platform_get_drvdata(pdev);
+ 
++	unregister_pm_notifier(&pwrkey->pm_notifier);
++
+ 	if (pwrkey->data->supports_ps_hold_poff_config)
+ 		unregister_reboot_notifier(&pwrkey->reboot_notifier);
+ }
+@@ -568,6 +662,7 @@ static struct platform_driver pm8941_pwrkey_driver = {
+ 	.driver = {
+ 		.name = "pm8941-pwrkey",
+ 		.pm = pm_sleep_ptr(&pm8941_pwr_key_pm_ops),
++		.dev_groups = pm8941_pwrkey_groups,
+ 		.of_match_table = of_match_ptr(pm8941_pwr_key_id_table),
+ 	},
+ };

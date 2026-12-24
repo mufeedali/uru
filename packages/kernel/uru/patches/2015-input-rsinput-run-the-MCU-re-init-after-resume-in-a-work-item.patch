@@ -1,0 +1,90 @@
+From 2722b3c9a9a28ffdcac1a00a3a72080ba85d37f9 Mon Sep 17 00:00:00 2001
+From: Uru port <port@uru.invalid>
+Date: Thu, 24 Dec 2026 11:28:00 +0530
+Subject: [PATCH] input: rsinput: run the MCU re-init after resume in a work
+ item
+
+rsinput_resume() re-powered the gamepad MCU and ran the full power-up and
+version handshake (rsinput_init_commands) before returning, ~340 ms on the
+RP6. System resume waits for every device callback before thawing
+userspace, so the display could not come back until the controller had.
+
+Re-enable the supply in resume and hand the handshake to a work item. The
+init path stays single-threaded: suspend and remove cancel (and wait for)
+the work before touching the MCU, so a wake straight back into sleep
+cannot race it. The controller comes back alongside the display instead of
+ahead of it.
+---
+ drivers/input/joystick/rsinput.c | 24 +++++++++++++++++++++++-
+ 1 file changed, 23 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
+index aa2599b66..0c3ae1175 100644
+--- a/drivers/input/joystick/rsinput.c
++++ b/drivers/input/joystick/rsinput.c
+@@ -151,6 +151,12 @@ struct rsinput_driver {
+     struct work_struct rumble_work;
+     int rumble_effect_id;
+     int rumble_val;
++    /*
++     * Runs the MCU power-up and version handshake after system resume, so the
++     * wake does not wait ~350 ms for the controller before userspace (and the
++     * display) can come back. Cancelled before suspend and remove.
++     */
++    struct work_struct resume_work;
+ };
+ 
+ static const unsigned int keymap[] = {
+@@ -496,6 +502,16 @@ static int rsinput_rumble_play(struct input_dev *dev, int effect_id, int val)
+     return 0;
+ }
+ 
++static void rsinput_resume_work(struct work_struct *work)
++{
++    struct rsinput_driver *drv = container_of(work, struct rsinput_driver, resume_work);
++    int error;
++
++    error = rsinput_init_commands(drv);
++    if (error)
++        dev_err(&drv->serdev->dev, "MCU re-init after resume failed: %d\n", error);
++}
++
+ static int rsinput_probe(struct serdev_device *serdev) {
+     struct rsinput_driver *drv;
+     u32 gamepad_bus = 0;
+@@ -509,6 +525,7 @@ static int rsinput_probe(struct serdev_device *serdev) {
+     return -ENOMEM;
+ 
+     drv->invert_x = device_property_present(&serdev->dev, "invert-x");
++    INIT_WORK(&drv->resume_work, rsinput_resume_work);
+     drv->invert_y = device_property_present(&serdev->dev, "invert-y");
+     drv->invert_rx = device_property_present(&serdev->dev, "invert-rx");
+     drv->invert_ry = device_property_present(&serdev->dev, "invert-ry");
+@@ -707,6 +724,7 @@ static int rsinput_probe(struct serdev_device *serdev) {
+ static void rsinput_remove(struct serdev_device *serdev) {
+     struct rsinput_driver *drv = serdev_device_get_drvdata(serdev);
+ 
++    cancel_work_sync(&drv->resume_work);
+     serdev_device_close(serdev);
+     input_unregister_device(drv->input);
+     /* flush, not cancel: unregister queues the final rumble stop */
+@@ -731,6 +749,9 @@ static int rsinput_suspend(struct device *dev)
+     if (drv->rumble_work.func)
+         cancel_work_sync(&drv->rumble_work);
+ 
++    /* A wake straight back into sleep must not race the deferred init. */
++    cancel_work_sync(&drv->resume_work);
++
+     /*
+      * Stop continuous MCU reports before the UART suspends; otherwise the
+      * UART IRQ can be disabled as spurious. rsinput_resume() powers the
+@@ -759,7 +780,8 @@ static int rsinput_resume(struct device *dev)
+ {
+     struct rsinput_driver *drv = dev_get_drvdata(dev);
+ 
+-    return rsinput_init_commands(drv);
++    schedule_work(&drv->resume_work);
++    return 0;
+ }
+ 
+ static DEFINE_SIMPLE_DEV_PM_OPS(rsinput_pm_ops, rsinput_suspend, rsinput_resume);

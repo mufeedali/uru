@@ -1,0 +1,202 @@
+From df75a2944245ef30acf778cec196be5e2804c1ed Mon Sep 17 00:00:00 2001
+From: Mufeed Ali <me@mufeed.dev>
+Date: Thu, 24 Dec 2026 11:28:03 +0530
+Subject: [PATCH] leds: htr3212: power the chip up on first use, not at resume
+
+htr3212_resume() re-enabled the supply, released SDB, slept 10 ms and
+rewrote the registers on every system resume, whether or not any LED was
+lit. On the Retroid Pocket 6 that took 53.6 and 23.5 ms for the two stick
+controllers (the first also waits out the shared rail's 10 ms
+startup-delay-us, and its I2C writes are slow straight after resume), and
+in boot-time device order they resume ahead of UFS, so the whole resume
+phase waited: 158 ms with the driver bound, 96 ms with it unbound (kprobe
+trace and an A/B sleep on an RTC alarm).
+
+Nothing needs the chip at resume: its LEDs carry LED_CORE_SUSPENDRESUME,
+so the LED core turns them off before suspend and restores their
+brightness afterwards through brightness_set, from its own workqueue.
+Power the chip up in brightness_set on the first non-zero brightness
+instead, track whether it is powered, and only power it down at suspend
+and removal if it is. With every LED off a resume no longer touches it.
+---
+ drivers/leds/leds-htr3212.c | 110 +++++++++++++++++++++++++-----------
+ 1 file changed, 77 insertions(+), 33 deletions(-)
+
+diff --git a/drivers/leds/leds-htr3212.c b/drivers/leds/leds-htr3212.c
+index 1673fe2d9..72d1605d8 100644
+--- a/drivers/leds/leds-htr3212.c
++++ b/drivers/leds/leds-htr3212.c
+@@ -41,6 +41,9 @@ struct htr3212_priv {
+ 	struct regulator *vdd;
+ 	struct regmap *regmap;
+ 	struct mutex lock;
++	/* Held across power-up/down. */
++	struct mutex power_lock;
++	bool powered;
+ 	struct htr3212_led_data leds[HTR3212_CHANNELS];
+ 	unsigned int num_leds;
+ };
+@@ -62,6 +65,8 @@ static int htr3212_write(struct htr3212_priv *priv, u8 reg, u8 val)
+ 	return ret;
+ }
+ 
++static int htr3212_power_up(struct htr3212_priv *priv);
++
+ static int htr3212_brightness_set(struct led_classdev *led_cdev,
+ 				     enum led_brightness brightness)
+ {
+@@ -74,6 +79,18 @@ static int htr3212_brightness_set(struct led_classdev *led_cdev,
+ 
+ 	pwm_register_offset = led_data->channel - 1;
+ 
++	guard(mutex)(&led_data->priv->power_lock);
++
++	/* Powered down, the chip is dark already. */
++	if (!led_data->priv->powered) {
++		if (!brightness)
++			return 0;
++
++		ret = htr3212_power_up(led_data->priv);
++		if (ret)
++			return ret;
++	}
++
+ 	ret = htr3212_write(led_data->priv,
+ 			       HTR3212_PWM_REGISTER_BASE + pwm_register_offset,
+ 			       brightness);
+@@ -129,6 +146,55 @@ static int htr3212_init_regs(struct htr3212_priv *priv)
+ 	return 0;
+ }
+ 
++static int htr3212_power_up(struct htr3212_priv *priv)
++{
++	int ret;
++
++	lockdep_assert_held(&priv->power_lock);
++
++	ret = regulator_enable(priv->vdd);
++	if (ret < 0) {
++		dev_err(priv->dev, "Failed to enable regulator (%pe)\n",
++			ERR_PTR(ret));
++		return ret;
++	}
++
++	gpiod_set_value_cansleep(priv->sdb, 1);
++	usleep_range(10000, 11000);
++
++	ret = htr3212_init_regs(priv);
++	if (ret) {
++		dev_err(priv->dev, "Failed to initialize registers (%pe)\n",
++			ERR_PTR(ret));
++		gpiod_set_value_cansleep(priv->sdb, 0);
++		regulator_disable(priv->vdd);
++		return ret;
++	}
++
++	priv->powered = true;
++
++	return 0;
++}
++
++static void htr3212_power_down(struct htr3212_priv *priv)
++{
++	int ret;
++
++	lockdep_assert_held(&priv->power_lock);
++
++	if (!priv->powered)
++		return;
++
++	ret = htr3212_write(priv, HTR3212_SHUTDOWN, 0x00);
++	if (ret)
++		dev_err(priv->dev, "Failed to shut down device (%pe)\n",
++			ERR_PTR(ret));
++
++	gpiod_set_value_cansleep(priv->sdb, 0);
++	regulator_disable(priv->vdd);
++	priv->powered = false;
++}
++
+ static int htr3212_parse_child_dt(const struct device *dev,
+ 				     const struct device_node *child,
+ 				     struct htr3212_led_data *led_data)
+@@ -261,10 +327,12 @@ static int htr3212_probe(struct i2c_client *client)
+ 
+ 	i2c_set_clientdata(client, priv);
+ 	mutex_init(&priv->lock);
++	mutex_init(&priv->power_lock);
+ 
+ 	ret = htr3212_init_regs(priv);
+ 	if (ret)
+ 		return ret;
++	priv->powered = true;
+ 
+ 	ret = htr3212_parse_dt(dev, priv);
+ 	if (ret)
+@@ -276,50 +344,25 @@ static int htr3212_probe(struct i2c_client *client)
+ static int htr3212_suspend(struct device *dev)
+ {
+ 	struct htr3212_priv *priv = dev_get_drvdata(dev);
+-	int ret;
+-
+-	ret = htr3212_write(priv, HTR3212_SHUTDOWN, 0x00);
+-	if (ret)
+-		dev_err(dev, "Failed to shut down device on suspend (%pe)\n",
+-			ERR_PTR(ret));
+ 
+-	gpiod_set_value_cansleep(priv->sdb, 0);
+-	regulator_disable(priv->vdd);
++	guard(mutex)(&priv->power_lock);
++	htr3212_power_down(priv);
+ 
+ 	return 0;
+ }
+ 
+-static int htr3212_resume(struct device *dev)
+-{
+-	struct htr3212_priv *priv = dev_get_drvdata(dev);
+-	int ret;
+-
+-	ret = regulator_enable(priv->vdd);
+-	if (ret < 0) {
+-		dev_err(dev, "Failed to enable regulator on resume (%pe)\n",
+-			ERR_PTR(ret));
+-		return ret;
+-	}
+-
+-	gpiod_set_value_cansleep(priv->sdb, 1);
+-	usleep_range(10000, 11000);
+-
+-	ret = htr3212_init_regs(priv);
+-	if (ret)
+-		dev_err(dev, "Failed to reinitialize registers on resume (%pe)\n",
+-			ERR_PTR(ret));
+-
+-	return ret;
+-}
+-
+-static DEFINE_SIMPLE_DEV_PM_OPS(htr3212_pm_ops, htr3212_suspend,
+-				htr3212_resume);
++/* Resume leaves the chip off: the next non-zero brightness powers it up. */
++static DEFINE_SIMPLE_DEV_PM_OPS(htr3212_pm_ops, htr3212_suspend, NULL);
+ 
+ static void htr3212_remove(struct i2c_client *client)
+ {
+ 	struct htr3212_priv *priv = i2c_get_clientdata(client);
+ 	int ret;
+ 
++	guard(mutex)(&priv->power_lock);
++	if (!priv->powered)
++		return;
++
+ 	ret = htr3212_reset_regs(priv);
+ 	if (ret)
+ 		dev_err(&client->dev, "Failed to reset registers on removal (%pe)\n",
+@@ -328,6 +371,7 @@ static void htr3212_remove(struct i2c_client *client)
+ 	gpiod_set_value_cansleep(priv->sdb, 0);
+ 
+ 	regulator_disable(priv->vdd);
++	priv->powered = false;
+ }
+ 
+ static const struct of_device_id of_htr3212_match[] = {

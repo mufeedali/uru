@@ -1,0 +1,102 @@
+diff --git a/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rp6.dts b/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rp6.dts
+index 6b53193a6..e85d537e0 100644
+--- a/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rp6.dts
++++ b/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rp6.dts
+@@ -127,6 +127,19 @@ multi-ledl4 {
+ 	};
+ };
+ 
++&reserved_memory {
++	/* Keeps the log of a suspend that never comes back; placed by the kernel as in Retroid's Android DT. */
++	ramoops_region {
++		compatible = "ramoops";
++		alloc-ranges = <0x0 0x0 0xffffffff 0xffffffff>;
++		size = <0x0 0x200000>;
++		alignment = <0x0 0x200000>;
++		no-map;
++		record-size = <0x20000>;
++		console-size = <0x100000>;
++	};
++};
++
+ &gamepad {
+ 	axis-range = <1024>;
+ };
+@@ -219,8 +232,14 @@ panel@0 {
+ 		pinctrl-1 = <&dsi_p_rst_suspend>, <&dsi_p_te_suspend>;
+ 		pinctrl-names = "default", "sleep";
+ 
+-		vddio-supply = <&vdd_disp_1v8>;
+-		avdd-supply = <&vdd_disp_2v8>;
++		/*
++		 * The rails the driver switches, as in Retroid's own tree: unclaimed, the LDOs stayed up
++		 * through display off and suspend on the bootloader's vote. vdd28's enable pin is unconfirmed.
++		 */
++		vdd-supply = <&vreg_l11b_1p2>;
++		vddio-supply = <&vreg_l12b_1p8>;
++		vci-supply = <&vreg_l13b_3p0>;
++		vdd18-supply = <&vdd_disp_1v8>;
+ 
+ 		reset-gpios = <&tlmm 133 GPIO_ACTIVE_LOW>;
+ 
+@@ -250,6 +269,30 @@ &mdss_dsi1 {
+     status = "disabled";
+ };
+ 
++/* Internal mics are DMIC3 and DMIC7; the model selects the RP6 topology and UCM. */
++&{/sound} {
++	model = "SM8550-RetroidPocket-I2S";
++	widgets =
++			"Microphone", "Digital Mic2",
++			"Microphone", "Digital Mic6";
++	audio-routing =
++			"IN1_HPHL", "HPHL_OUT",
++			"IN2_HPHR", "HPHR_OUT",
++			"AMIC2", "MIC BIAS2",
++			"DMIC3", "Digital Mic2",
++			"DMIC3", "MIC BIAS3",
++			"DMIC7", "Digital Mic6",
++			"DMIC7", "MIC BIAS4",
++			"TX SWR_INPUT1", "ADC2_OUTPUT",
++			"TX SWR_INPUT6", "DMIC3_OUTPUT",
++			"TX SWR_INPUT10", "DMIC7_OUTPUT";
++};
++
++/* The family dtsi enables the second DSI PHY for the dual-screen boards; the RP6 has one panel. */
++&mdss_dsi1_phy {
++	status = "disabled";
++};
++
+ &i2c0 {
+ 	htr3212l: led-controller@3c {
+ 		compatible = "heroic,htr3212";
+@@ -410,8 +453,9 @@ touchscreen@38 {
+ 		vcc-supply = <&ts_avdd_3v0>;
+ 		iovcc-supply = <&ts_vddio_1v8>;
+ 
+-		pinctrl-0 = <&ts_p_rst_default &ts_p_int_default>;
+-		pinctrl-1 = <&ts_p_rst_sleep &ts_p_int_sleep>;
++		/* The family's ts_p_* states are the Odin 2's gpio24/25; this controller is on 14/15. */
++		pinctrl-0 = <&ts_s_rst_default &ts_s_int_default>;
++		pinctrl-1 = <&ts_s_rst_sleep &ts_s_int_sleep>;
+ 		pinctrl-names = "default", "sleep";
+ 
+ 		touchscreen-size-x = <1080>;
+@@ -441,3 +485,17 @@ &spk_amp_r {
+ &wcd938x {
+ 	qcom,ground-jack-type-normally-closed;
+ };
++
++&pcie0 {
++	/* The link trains at Gen 2 anyway; a Gen 3 port adds a 100 ms wait to every link-up. */
++	max-link-speed = <2>;
++	/* As Retroid's Android sets it: the WCN7850 needs 10 ms after power-up, not the generic 100 ms. */
++	qcom,ep-latency = <10>;
++};
++
++/* No 11d scan offload, as on Retroid's Android: started after each resume, it never completed. */
++&pcieport0 {
++	wifi@0 {
++		qcom,skip-11d-scan-offload;
++	};
++};

@@ -1,0 +1,55 @@
+From 72eacab3749f0b70e43b5d1c49c49ea6956d2a39 Mon Sep 17 00:00:00 2001
+From: Mufeed Ali <me@mufeed.dev>
+Date: Thu, 24 Dec 2026 11:28:03 +0530
+Subject: [PATCH] PCI: qcom: honour the endpoint's power-on latency before
+ PERST# release
+
+qcom_pcie_perst_deassert() always sleeps PCIE_T_PVPERL_MS (100 ms), the
+CEM add-in card power-stable-to-PERST# time, on every host init and so on
+every system resume: the pwrctrl core powers the endpoint off in suspend
+and back on in host_init. A soldered-down endpoint can need far less. On
+the Retroid Pocket 6 the WCN7850's pwrctrl power-on already waits the
+chip's 50 ms power-up delay (pwrseq-qcom-wcn), then the 100 ms followed:
+PERST# was released 160 ms after WLAN_EN rose (gpio trace), almost all
+of the PCIe share of each resume. Qualcomm's downstream binding has
+qcom,ep-latency, the time to wait for the endpoint after power-on before
+releasing PERST#; the RP6's own Android device tree sets it to 10 ms.
+
+Read qcom,ep-latency from the controller node and sleep that instead of
+PCIE_T_PVPERL_MS when it is present. Without it nothing changes.
+---
+ drivers/pci/controller/dwc/pcie-qcom.c | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/pci/controller/dwc/pcie-qcom.c b/drivers/pci/controller/dwc/pcie-qcom.c
+index c1c0490fb..3f1829a4d 100644
+--- a/drivers/pci/controller/dwc/pcie-qcom.c
++++ b/drivers/pci/controller/dwc/pcie-qcom.c
+@@ -292,6 +292,7 @@ struct qcom_pcie {
+ 	struct list_head ports;
+ 	struct gpio_desc *reset;
+ 	bool use_pm_opp;
++	unsigned int perst_delay_ms;
+ };
+ 
+ #define to_qcom_pcie(x)		dev_get_drvdata((x)->dev)
+@@ -318,7 +319,7 @@ static void qcom_pcie_perst_assert(struct qcom_pcie *pcie)
+ static void qcom_pcie_perst_deassert(struct qcom_pcie *pcie)
+ {
+ 	/* Ensure that PERST# has been asserted for at least 100 ms */
+-	msleep(PCIE_T_PVPERL_MS);
++	msleep(pcie->perst_delay_ms);
+ 	__qcom_pcie_perst_assert(pcie, false);
+ }
+ 
+@@ -2134,6 +2135,10 @@ static int qcom_pcie_probe(struct platform_device *pdev)
+ 
+ 	pcie->cfg = pcie_cfg;
+ 
++	/* Qualcomm's downstream binding, in ms */
++	pcie->perst_delay_ms = PCIE_T_PVPERL_MS;
++	of_property_read_u32(dev->of_node, "qcom,ep-latency", &pcie->perst_delay_ms);
++
+ 	pcie->parf = devm_platform_ioremap_resource_byname(pdev, "parf");
+ 	if (IS_ERR(pcie->parf)) {
+ 		ret = PTR_ERR(pcie->parf);

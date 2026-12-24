@@ -1,0 +1,45 @@
+From 4d5044d092021bdfa3fc880b804e811b2c6f2a49 Mon Sep 17 00:00:00 2001
+From: Mufeed Ali <me@mufeed.dev>
+Date: Thu, 24 Dec 2026 11:28:01 +0530
+Subject: [PATCH] drm/msm/a6xx: force an uninitialised IFPC GPU off without the
+ idle wait
+
+A process that opens the GPU or reads a parameter without submitting powers it up
+without initialising it (needs_hw_init stays set). On a GPU with IFPC (here an
+Adreno 740), runtime suspend then waits in a6xx_gmu_wait_for_idle() for the GMU to
+reach IFPC with GX off, which needs the CP running and so never happens: the wait
+spins its full ADRENO_IDLE_TIMEOUT (1 s) and falls back to a6xx_gmu_force_off().
+Anything submitted in that second waits for it. On the RP6, every power-menu greeter
+start did this, and a long press inside that window put the menu up to a second late;
+21 of 64 runtime suspends in a trace took this path, every one after a resume with
+no submit.
+
+Go to force_off at once for such a GPU, where the timed-out wait always ended up; the
+dummy OOB handshake before it is kept. Skipping only the wait and sending
+prepare-slumber instead, the path GPUs without IFPC take, does not work: the GMU
+rejects it with error 1002 and leaves HFI queue 2 non-empty. GPUs without IFPC are
+unchanged.
+---
+ drivers/gpu/drm/msm/adreno/a6xx_gmu.c | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c b/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
+index fec0d8391..2979f12f8 100644
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
+@@ -1446,6 +1446,15 @@ static void a6xx_gmu_shutdown(struct a6xx_gmu *gmu)
+ 	if (test_and_clear_bit(GMU_STATUS_OOB_PERF_SET, &gmu->status))
+ 		a6xx_gmu_clear_oob(gmu, GMU_OOB_PERFCOUNTER_SET);
+ 
++	/*
++	 * IFPC needs the CP running, so a GPU powered up but never initialised (a process
++	 * opening it or reading a parameter, no submit) never reaches it: the wait below would
++	 * spin its whole second, and the GMU rejects prepare-slumber from that state (error
++	 * 1002). Force such a GPU off at once, where the timed-out wait always ended up.
++	 */
++	if (adreno_gpu->base.needs_hw_init && gmu->idle_level != GMU_IDLE_STATE_ACTIVE)
++		goto force_off;
++
+ 	ret = a6xx_gmu_wait_for_idle(gmu);
+ 
+ 	/* If the GMU isn't responding assume it is hung */

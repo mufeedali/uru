@@ -1,0 +1,192 @@
+From a6f95307989d4b769898dfc8ca1e1b7a0fedb87c Mon Sep 17 00:00:00 2001
+From: Uru port <port@uru.invalid>
+Date: Thu, 24 Dec 2026 11:28:01 +0530
+Subject: [PATCH] wifi: ath12k: power up on the next hw start after resume
+
+Without WoW, ath12k powers the device down in suspend_late and back up in
+resume_early, and resume waits for the firmware to report ready. On a WCN7850
+that is ~540 ms in resume_early (mhi start until mission mode) plus 140-310 ms
+in resume, during which nothing after it in system resume runs: on the RP6 it is
+~0.7 s of the ~1 s to thawed tasks, ahead of the display coming back.
+
+The device is only needed once mac80211 starts the hw, which it does in resume
+only for an interface running at suspend. When none is, leave the device down
+across resume and do the power up and the wait from ath12k_mac_op_start()
+instead, which then runs after system resume; otherwise suspend and resume as
+before.
+
+A deferred power up needs a full MHI power down at suspend, not the one that
+keeps the MHI devices: the kept QRTR device prepares its channels in its own
+resume_early, which fails with the device still down (-ENOTCONN), and nothing
+prepares them again, so QMI never reaches the firmware and the hw start times
+out. Powered down fully, the MHI devices are removed and are created and probed
+again when the power up reaches mission mode, as at boot; that is after system
+resume, when probing is allowed again.
+
+A suspend while the power up is still pending skips suspend_late entirely: the
+irqs are already disabled, and disabling the CE irqs again would nest past the
+single enable of the eventual power up. ath12k_pci_power_down() is already a
+no-op for a device that never finished init, which covers remove and shutdown.
+---
+ drivers/net/wireless/ath/ath12k/core.c | 75 +++++++++++++++++++++++++-
+ drivers/net/wireless/ath/ath12k/core.h |  3 ++
+ drivers/net/wireless/ath/ath12k/mac.c  |  6 +++
+ 3 files changed, 83 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/net/wireless/ath/ath12k/core.c b/drivers/net/wireless/ath/ath12k/core.c
+index f71355f8f..06b20c90d 100644
+--- a/drivers/net/wireless/ath/ath12k/core.c
++++ b/drivers/net/wireless/ath/ath12k/core.c
+@@ -160,6 +160,25 @@ int ath12k_core_suspend(struct ath12k_base *ab)
+ }
+ EXPORT_SYMBOL(ath12k_core_suspend);
+ 
++/* mac80211 restarts the hw in resume only for an interface running at suspend. */
++static bool ath12k_core_wdev_running(struct ath12k_base *ab)
++{
++	struct wiphy *wiphy = ath12k_ar_to_hw(ab->pdevs[0].ar)->wiphy;
++	struct wireless_dev *wdev;
++	bool running = false;
++
++	rcu_read_lock();
++	list_for_each_entry_rcu(wdev, &wiphy->wdev_list, list) {
++		if (wdev_running(wdev)) {
++			running = true;
++			break;
++		}
++	}
++	rcu_read_unlock();
++
++	return running;
++}
++
+ int ath12k_core_suspend_late(struct ath12k_base *ab)
+ {
+ 	int ret;
+@@ -168,12 +187,32 @@ int ath12k_core_suspend_late(struct ath12k_base *ab)
+ 	if (ret <= 0)
+ 		return ret;
+ 
++	/*
++	 * Still down from the last suspend: its irqs are already disabled, and
++	 * disabling the CE irqs again would nest past the single enable of the
++	 * eventual power up.
++	 */
++	if (ab->resume_power_up_pending)
++		return 0;
++
+ 	ath12k_acpi_stop(ab);
+ 
+ 	ath12k_hif_irq_disable(ab);
+ 	ath12k_hif_ce_irq_disable(ab);
+ 
+-	ath12k_hif_power_down(ab, true);
++	/*
++	 * Booting the firmware in resume takes ~0.5 s, and the rest of system
++	 * resume waits for it. With no interface running, mac80211 does not
++	 * start the hw in resume, so leave the device down until it next does
++	 * (ath12k_core_resume_power_up()), which is after resume. Power it down
++	 * fully then: its MHI devices go too and are probed again at that power
++	 * up, as at boot. Kept, the QRTR one would prepare its channels in its
++	 * own resume_early, which fails with the device still down, and QMI
++	 * would never reach the firmware.
++	 */
++	ab->resume_power_up_pending = !ath12k_core_wdev_running(ab);
++
++	ath12k_hif_power_down(ab, !ab->resume_power_up_pending);
+ 
+ 	return 0;
+ }
+@@ -187,6 +226,9 @@ int ath12k_core_resume_early(struct ath12k_base *ab)
+ 	if (ret <= 0)
+ 		return ret;
+ 
++	if (ab->resume_power_up_pending)
++		return 0;
++
+ 	reinit_completion(&ab->restart_completed);
+ 	ret = ath12k_hif_power_up(ab);
+ 	if (ret)
+@@ -196,6 +238,34 @@ int ath12k_core_resume_early(struct ath12k_base *ab)
+ }
+ EXPORT_SYMBOL(ath12k_core_resume_early);
+ 
++int ath12k_core_resume_power_up(struct ath12k_base *ab)
++{
++	long time_left;
++	int ret;
++
++	if (!ab->resume_power_up_pending)
++		return 0;
++
++	reinit_completion(&ab->restart_completed);
++	ret = ath12k_hif_power_up(ab);
++	if (ret) {
++		ath12k_warn(ab, "failed to power up hif after resume: %d\n", ret);
++		return ret;
++	}
++
++	/* Powered now: a timeout below must not stop the next suspend powering it down. */
++	ab->resume_power_up_pending = false;
++
++	time_left = wait_for_completion_timeout(&ab->restart_completed,
++						ATH12K_RESET_TIMEOUT_HZ);
++	if (time_left == 0) {
++		ath12k_warn(ab, "timeout while waiting for restart complete after resume\n");
++		return -ETIMEDOUT;
++	}
++
++	return 0;
++}
++
+ int ath12k_core_resume(struct ath12k_base *ab)
+ {
+ 	long time_left;
+@@ -205,6 +275,9 @@ int ath12k_core_resume(struct ath12k_base *ab)
+ 	if (ret <= 0)
+ 		return ret;
+ 
++	if (ab->resume_power_up_pending)
++		return 0;
++
+ 	time_left = wait_for_completion_timeout(&ab->restart_completed,
+ 						ATH12K_RESET_TIMEOUT_HZ);
+ 	if (time_left == 0) {
+diff --git a/drivers/net/wireless/ath/ath12k/core.h b/drivers/net/wireless/ath/ath12k/core.h
+index 7a7f95bc6..52690872c 100644
+--- a/drivers/net/wireless/ath/ath12k/core.h
++++ b/drivers/net/wireless/ath/ath12k/core.h
+@@ -1170,6 +1170,8 @@ struct ath12k_base {
+ 	} fw;
+ 
+ 	struct completion restart_completed;
++	/* suspended fully powered down; the next hw start powers it up */
++	bool resume_power_up_pending;
+ 
+ #ifdef CONFIG_ACPI
+ 
+@@ -1338,6 +1340,7 @@ void ath12k_core_halt(struct ath12k *ar);
+ void ath12k_core_firmware_crashed(struct ath12k_base *ab);
+ int ath12k_core_resume_early(struct ath12k_base *ab);
+ int ath12k_core_resume(struct ath12k_base *ab);
++int ath12k_core_resume_power_up(struct ath12k_base *ab);
+ int ath12k_core_suspend(struct ath12k_base *ab);
+ int ath12k_core_suspend_late(struct ath12k_base *ab);
+ void ath12k_core_hw_group_unassign(struct ath12k_base *ab);
+diff --git a/drivers/net/wireless/ath/ath12k/mac.c b/drivers/net/wireless/ath/ath12k/mac.c
+index a495e9db0..6e77cab40 100644
+--- a/drivers/net/wireless/ath/ath12k/mac.c
++++ b/drivers/net/wireless/ath/ath12k/mac.c
+@@ -10237,6 +10237,12 @@ int ath12k_mac_op_start(struct ieee80211_hw *hw)
+ 
+ 	lockdep_assert_wiphy(hw->wiphy);
+ 
++	for_each_ar(ah, ar, i) {
++		ret = ath12k_core_resume_power_up(ar->ab);
++		if (ret)
++			return ret;
++	}
++
+ 	ath12k_drain_tx(ah);
+ 
+ 	guard(mutex)(&ah->hw_mutex);

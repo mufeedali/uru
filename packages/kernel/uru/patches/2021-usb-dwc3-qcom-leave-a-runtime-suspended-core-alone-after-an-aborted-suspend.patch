@@ -1,0 +1,109 @@
+From 19a9ef2307b828fd03fc37016849b77387fb7085 Mon Sep 17 00:00:00 2001
+From: Uru port <port@uru.invalid>
+Date: Thu, 24 Dec 2026 11:28:02 +0530
+Subject: [PATCH] usb: dwc3: qcom: leave a runtime suspended core alone after
+ an aborted suspend
+
+A dwc3-qcom that is runtime suspended when system suspend starts has nothing
+left to suspend: dwc3_qcom_suspend() returns early and, in device mode,
+dwc3_pm_suspend() skips the core too. Its system resume does a full resume
+anyway, enabling the clocks and reinitialising the core. That relies on noirq
+resume having powered the USB GDSC back on, which runtime suspend let genpd
+switch off. When the suspend is aborted before noirq, as a wakeup event or a
+device failing its suspend callback does, noirq resume never runs, the clock
+enable times out with the domain off ("gcc_usb30_prim_master_clk status stuck
+at 'off'", a WARN), and the resume fails with -EBUSY.
+
+Note in system suspend whether the core was runtime suspended in device mode,
+clear that in a noirq suspend callback, and have system resume leave a core
+that is still marked alone: runtime suspended, as it was, apart from its
+default pin state. A suspend that got past noirq resumes as before.
+
+Uru: on Armada's dwc3-qcom the early return leaves the PIPE clock mux deferred (0631),
+as a runtime-suspended core has it; runtime resume undefers it.
+---
+ drivers/usb/dwc3/dwc3-qcom.c | 36 ++++++++++++++++++++++++++++++++++++
+ 1 file changed, 36 insertions(+)
+
+diff --git a/drivers/usb/dwc3/dwc3-qcom.c b/drivers/usb/dwc3/dwc3-qcom.c
+index ad6148548..1f312f80c 100644
+--- a/drivers/usb/dwc3/dwc3-qcom.c
++++ b/drivers/usb/dwc3/dwc3-qcom.c
+@@ -12,6 +12,7 @@
+ #include <linux/module.h>
+ #include <linux/kernel.h>
+ #include <linux/interconnect.h>
++#include <linux/pinctrl/consumer.h>
+ #include <linux/platform_device.h>
+ #include <linux/phy/phy.h>
+ #include <linux/usb/of.h>
+@@ -81,6 +82,8 @@ struct dwc3_qcom {
+ 	struct dwc3_qcom_port	ports[DWC3_QCOM_MAX_PORTS];
+ 	u8			num_ports;
+ 
++	/* runtime suspended device mode when system suspend began, not yet past noirq */
++	bool			pm_suspend_skipped;
+ 	enum usb_dr_mode	mode;
+ 	bool			is_suspended;
+ 	bool			pm_suspended;
+@@ -876,6 +879,13 @@ static int dwc3_qcom_pm_suspend(struct device *dev)
+ 
+ 	dwc3_qcom_defer_mux(qcom);
+ 
++	/*
++	 * In device mode, dwc3_pm_suspend() leaves a runtime suspended core as
++	 * it is (in host mode it may tear it down).
++	 */
++	qcom->pm_suspend_skipped = qcom->is_suspended &&
++		dwc->current_dr_role == DWC3_GCTL_PRTCAP_DEVICE;
++
+ 	ret = dwc3_pm_suspend(&qcom->dwc);
+ 	if (ret)
+ 		goto undefer;
+@@ -900,6 +910,20 @@ static int dwc3_qcom_pm_resume(struct device *dev)
+ 	bool wakeup = device_may_wakeup(dev);
+ 	int ret;
+ 
++	/*
++	 * Runtime suspended before a system suspend that was aborted before
++	 * noirq: its power domain is still off, as runtime suspend left it, so
++	 * the clocks cannot be enabled. Nothing was suspended on top of the
++	 * runtime suspend either, so leave it runtime suspended; noirq resume
++	 * would have powered the domain back on.
++	 */
++	if (qcom->pm_suspend_skipped) {
++		qcom->pm_suspend_skipped = false;
++		qcom->pm_suspended = false;
++		pinctrl_pm_select_default_state(dwc->dev);
++		return 0;
++	}
++
+ 	ret = dwc3_qcom_resume(qcom, wakeup);
+ 	if (ret)
+ 		return ret;
+@@ -912,6 +936,17 @@ static int dwc3_qcom_pm_resume(struct device *dev)
+ 	return ret;
+ }
+ 
++static int dwc3_qcom_pm_suspend_noirq(struct device *dev)
++{
++	struct dwc3 *dwc = dev_get_drvdata(dev);
++	struct dwc3_qcom *qcom = to_dwc3_qcom(dwc);
++
++	/* noirq resume powers the domain on, so resume can do it all again */
++	qcom->pm_suspend_skipped = false;
++
++	return 0;
++}
++
+ static void dwc3_qcom_complete(struct device *dev)
+ {
+ 	struct dwc3 *dwc = dev_get_drvdata(dev);
+@@ -966,6 +1001,7 @@ static int dwc3_qcom_runtime_idle(struct device *dev)
+ 
+ static const struct dev_pm_ops dwc3_qcom_dev_pm_ops = {
+ 	SYSTEM_SLEEP_PM_OPS(dwc3_qcom_pm_suspend, dwc3_qcom_pm_resume)
++	NOIRQ_SYSTEM_SLEEP_PM_OPS(dwc3_qcom_pm_suspend_noirq, NULL)
+ 	RUNTIME_PM_OPS(dwc3_qcom_runtime_suspend, dwc3_qcom_runtime_resume,
+ 			   dwc3_qcom_runtime_idle)
+ 	.complete = pm_sleep_ptr(dwc3_qcom_complete),
