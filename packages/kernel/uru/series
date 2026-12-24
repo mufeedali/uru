@@ -1,0 +1,4 @@
+# Uru kernel patches, applied after Armada's series; paths are relative to uru/patches/.
+# Group them per device ("# --- <device> ---"); generic fixes go under "# --- common ---".
+# --- common ---
+# --- retroid-pocket-6 ---

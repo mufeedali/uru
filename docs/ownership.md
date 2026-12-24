@@ -11,11 +11,11 @@ Status: 2026-12-24 against Armada `ace4239ce689e4dc24eea1dca7f45684eb9e9702` (`A
 
 ## Armada package stages
 
-All 33 stages resolved by `scripts/resolve-armada-refs.sh` are `ARMADA-TEMP`.
+All 32 stages resolved by `scripts/resolve-armada-refs.sh` are `ARMADA-TEMP`.
 
 | Stage | RP6 role | Next owner / exit |
 |---|---|---|
-| `kernel` | Linux 7.2.6 + SM8550/display/audio/input patches | `OWN`: `packages/kernel`, trim to RP6/SM8550, add Picnic patches |
+| `kernel` | Linux 7.2.6 + SM8550/display/audio/input patches | Uru stage `packages/kernel`: Armada's recipe at the pin + Uru layer (`uru/`); next: Picnic patches, trims via `uru/drop` |
 | `steam-bootstrap` | Preseeded Steam home | `OWN`/`UPSTREAM-BUILD`: pinned verified stage |
 | `fex`, `fex-rootfs-archlinux` | x86_64 emulation | `UPSTREAM-BUILD` |
 | `mesa` | Mesa/Turnip + Flatpak GL | `UPSTREAM-BUILD`: minimal Adreno/RP6 patches |

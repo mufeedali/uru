@@ -25,6 +25,8 @@ check:
         bash -n "$f"
     done
     ./scripts/check-armada-files.sh
+    ( source armada.env; armada="${ARMADA_COMMIT}"; source packages/kernel/PIN.env
+      [[ "${COMMIT}" == "${armada}" ]] || { echo "packages/kernel/PIN.env COMMIT ${COMMIT} != ARMADA_COMMIT ${armada}" >&2; exit 1; } )
     jq . system_files/etc/containers/policy.json >/dev/null
     packages/package-hash.sh --all
     echo "All checks passed."
@@ -49,7 +51,7 @@ smoke target *flags:
 fetch-armada:
     ./scripts/fetch-armada.sh
 
-# Resolve all 33 non-KDE Armada package OCI refs from build/armada-src
+# Resolve all 32 non-KDE Armada package OCI refs from build/armada-src
 [group('Upstream')]
 resolve-refs verify="":
     ./scripts/resolve-armada-refs.sh {{ verify }}
