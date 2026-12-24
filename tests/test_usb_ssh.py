@@ -16,7 +16,8 @@ class UsbSshTest(unittest.TestCase):
         self.assertIn("zone=trusted", nm)
         self.assertIn("autoconnect=true", nm)
         self.assertIn("address1=172.16.43.1/24", nm)
-        self.assertIn("method=ignore", nm)
+        self.assertIn("link-local=enabled", nm)
+        self.assertIn("method=link-local", nm)
 
         tmpfiles = (SYSTEM / "etc/tmpfiles.d/uru-usb.conf").read_text()
         self.assertIn(

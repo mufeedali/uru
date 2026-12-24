@@ -36,7 +36,7 @@ A distroless Fedora 44 `bootc` OS for the Retroid Pocket 6 built around [Mechani
 
 ## SSH over USB-C
 
-Uru exposes a USB NCM ethernet gadget (`usb0` at `172.16.43.1/24`) with DHCP via `usb-signaller` and `dnsmasq`. Connect the RP6 over USB-C and run `ssh armada@172.16.43.1` (assuming the default user).
+Uru exposes a USB NCM ethernet gadget (`usb0` at `172.16.43.1/24`) with DHCP via `usb-signaller` and `dnsmasq`. Connect the RP6 over USB-C and run `ssh armada@uru.local` (assuming the default user). Hosts whose systemd tags this gadget ID as link-local only (recent systemd with NetworkManager) never ask for DHCP; `usb0` also answers on IPv4 and IPv6 link-local, so the mDNS name works there, and `172.16.43.1` works on hosts that take a DHCP lease.
 
 ## Checks, tests, and RP6 smoke
 

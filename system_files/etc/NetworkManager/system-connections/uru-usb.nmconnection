@@ -6,9 +6,12 @@ interface-name=usb0
 zone=trusted
 autoconnect=true
 
+# Hosts with systemd's link-local-only tag for this gadget ID never ask for DHCP: answer on
+# link-local too, so ssh armada@uru.local (mDNS) works from any host.
 [ipv4]
 method=manual
 address1=172.16.43.1/24
+link-local=enabled
 
 [ipv6]
-method=ignore
+method=link-local
