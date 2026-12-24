@@ -12,7 +12,8 @@ dnf5 -y install --setopt=install_weak_deps=False \
     /packages/mxclockd/*.rpm \
     /packages/mxconfig/*.rpm \
     /packages/mxpowerd/*.rpm \
-    /packages/oo7/*.rpm
+    /packages/oo7/*.rpm \
+    /packages/audio-topology/*.rpm
 
 mxpin_stat=$(stat -c '%U:%G %a' /usr/libexec/mechanix/mxpin)
 if [[ "${mxpin_stat}" != "mxpin:root 4555" ]]; then

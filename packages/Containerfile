@@ -144,3 +144,12 @@ RUN --mount=type=cache,id=uru-ccache-kernel,target=/ccache bash /build/packages/
 
 FROM scratch AS kernel
 COPY --from=kernel-build /work/out/ /kernel/
+
+# audio-topology (AudioReach topologies built from source, listed in audio-topology/topologies)
+FROM nfpm-base AS audio-topology-build
+RUN dnf -y install m4 alsa-topology-utils && dnf -y clean all
+COPY audio-topology /build/packages/audio-topology
+RUN uru-build-pkg audio-topology
+
+FROM scratch AS audio-topology
+COPY --from=audio-topology-build /rpms/ /

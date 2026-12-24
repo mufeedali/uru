@@ -1,0 +1,3 @@
+# <m4 source name> <firmware path under /usr/lib/firmware> <sha256 of the built .bin>
+# The kernel loads a card's topology by its model name; add a line per device card.
+SM8550-RetroidPocket-I2S qcom/sm8550/SM8550-RetroidPocket-I2S-tplg.bin dcf16ebd12236a157c250a10a26fae3617ed4992febbdd924e8fea82111c5473

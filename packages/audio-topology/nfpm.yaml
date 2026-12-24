@@ -1,0 +1,16 @@
+name: uru-audio-topology
+arch: noarch
+platform: linux
+version: "${PKG_VERSION}"
+release: "${PKG_RELEASE}"
+section: utils
+priority: optional
+maintainer: "Mufeed Ali <me@mufeed.dev>"
+description: AudioReach topologies for Uru's device sound cards, built from source
+homepage: https://github.com/RetroidPocket/audioreach-topology
+license: BSD-3-Clause
+
+contents:
+  - src: ./firmware/
+    dst: /usr/lib/firmware/
+    type: tree

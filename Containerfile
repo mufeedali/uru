@@ -48,6 +48,7 @@ ARG MXCLOCKD_REF
 ARG MXCONFIG_REF
 ARG MXPOWERD_REF
 ARG OO7_REF
+ARG AUDIO_TOPOLOGY_REF
 
 FROM ${STEAM_BOOTSTRAP_REF} AS steam-bootstrap
 FROM ${FEX_REF} AS fex
@@ -91,6 +92,7 @@ FROM ${MXCLOCKD_REF} AS mxclockd
 FROM ${MXCONFIG_REF} AS mxconfig
 FROM ${MXPOWERD_REF} AS mxpowerd
 FROM ${OO7_REF} AS oo7
+FROM ${AUDIO_TOPOLOGY_REF} AS audio-topology
 
 FROM docker.io/library/node:22-slim AS decky-build
 WORKDIR /build/armada-control
@@ -171,6 +173,7 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=mxconfig,source=/,target=/packages/mxconfig \
     --mount=type=bind,from=mxpowerd,source=/,target=/packages/mxpowerd \
     --mount=type=bind,from=oo7,source=/,target=/packages/oo7 \
+    --mount=type=bind,from=audio-topology,source=/,target=/packages/audio-topology \
     --mount=type=cache,dst=/var/cache \
     --mount=type=cache,dst=/var/log \
     --mount=type=tmpfs,dst=/tmp \
