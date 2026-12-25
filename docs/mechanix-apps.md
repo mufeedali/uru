@@ -14,5 +14,5 @@ Fixes are developed in RP6 patch repos under `/home/mufeed/Projects/rp6/` or ups
 
 ## Uru Nice-to-Haves
 
-- Desktop-mode RGB controls in `mechanix-settings` backed by `armada-rgb` plus a privileged helper (Armada only has the Game Mode Decky UI).
-- Decide whether to keep `armada-rgb` or adopt Picnic LED controls.
+- LED controls in `mechanix-settings` on `uru-leds`' D-Bus API (`dev.mufeed.Uru.Leds1`, polkit-gated; see `packages/uru-leds/README.md`).
+- Armada Control's Game Mode RGB tab reports no RGB support since `armada-rgb` is gone; an adapter onto `uru-leds` would bring it back.

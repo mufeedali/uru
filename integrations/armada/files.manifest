@@ -325,7 +325,6 @@ usr/lib/systemd/coredump.conf.d/armada-cap.conf
 usr/lib/systemd/journald.conf.d/00-armada-journal.conf
 usr/lib/systemd/logind.conf.d/armada-handheld.conf
 usr/lib/systemd/system-sleep/40-armada-wake-ledger
-usr/lib/systemd/system-sleep/45-armada-rgb
 usr/lib/systemd/system-sleep/50-armada-powerbutton-suspend
 usr/lib/systemd/system/armada-boot-hotkeys.service
 usr/lib/systemd/system/armada-bootimg-sync.service
@@ -344,9 +343,6 @@ usr/lib/systemd/system/armada-installer-visibility.service
 usr/lib/systemd/system/armada-mtp.service
 usr/lib/systemd/system/armada-panel-calibration.service
 usr/lib/systemd/system/armada-powerd.service
-usr/lib/systemd/system/armada-rgb-brightness-watch.path
-usr/lib/systemd/system/armada-rgb-brightness-watch.service
-usr/lib/systemd/system/armada-rgb.service
 usr/lib/systemd/system/armada-splash-early.service.d/50-not-in-container.conf
 usr/lib/systemd/system/armada-splash-stall.service.d/50-not-in-container.conf
 usr/lib/systemd/system/armada-ssc.service
@@ -398,7 +394,6 @@ usr/libexec/armada/armada-game-tweaks
 usr/libexec/armada/armada-image-launch
 usr/libexec/armada/armada-installer
 usr/libexec/armada/armada-powerd
-usr/libexec/armada/armada-rgb-env
 usr/libexec/armada/armada-select-branch
 usr/libexec/armada/armada-ssc
 usr/libexec/armada/armada-steam-charging-eta

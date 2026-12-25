@@ -56,7 +56,7 @@ smoke target *flags:
 fetch-armada:
     ./scripts/fetch-armada.sh
 
-# Resolve all 31 non-KDE Armada package OCI refs from build/armada-src
+# Resolve all 30 non-KDE Armada package OCI refs from build/armada-src
 [group('Upstream')]
 resolve-refs verify="":
     ./scripts/resolve-armada-refs.sh {{ verify }}

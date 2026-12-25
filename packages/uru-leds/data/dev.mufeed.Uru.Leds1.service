@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=dev.mufeed.Uru.Leds1
+Exec=/bin/false
+User=root
+SystemdService=uru-leds.service

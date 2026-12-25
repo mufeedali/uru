@@ -1,0 +1,36 @@
+name: uru-leds
+arch: "${PKG_ARCH}"
+platform: linux
+version: "${PKG_VERSION}"
+release: "${PKG_RELEASE}"
+section: utils
+priority: optional
+maintainer: "Uru"
+description: Uru LED service (device profiles, display-following brightness, D-Bus API)
+homepage: https://github.com/mufeedali/uru
+
+contents:
+  - src: ./target/aarch64-unknown-linux-gnu/release/uru-ledsd
+    dst: /usr/libexec/uru/uru-ledsd
+    file_info: {mode: 0755}
+  - src: ./target/aarch64-unknown-linux-gnu/release/uru-leds
+    dst: /usr/bin/uru-leds
+    file_info: {mode: 0755}
+  - src: ./data/devices/
+    dst: /usr/share/uru-leds/devices/
+    type: tree
+  - src: ./data/uru-leds.service
+    dst: /usr/lib/systemd/system/uru-leds.service
+    file_info: {mode: 0644}
+  - src: ./data/dev.mufeed.Uru.Leds1.conf
+    dst: /usr/share/dbus-1/system.d/dev.mufeed.Uru.Leds1.conf
+    file_info: {mode: 0644}
+  - src: ./data/dev.mufeed.Uru.Leds1.service
+    dst: /usr/share/dbus-1/system-services/dev.mufeed.Uru.Leds1.service
+    file_info: {mode: 0644}
+  - src: ./data/dev.mufeed.Uru.leds.policy
+    dst: /usr/share/polkit-1/actions/dev.mufeed.Uru.leds.policy
+    file_info: {mode: 0644}
+  - src: ./README.md
+    dst: /usr/share/doc/uru-leds/README.md
+    file_info: {mode: 0644}

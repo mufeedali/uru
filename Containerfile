@@ -34,7 +34,6 @@ ARG ARMADA_AURORA_REF
 ARG ARMADA_SPLASH_REF
 ARG ARMADA_LOGOS_REF
 ARG OPENABL_UPDATER_REF
-ARG ARMADA_RGB_REF
 ARG ARMADA_SSC_REF
 ARG DTBLOADER_REF
 ARG UMTP_RESPONDER_REF
@@ -50,6 +49,7 @@ ARG MXPOWERD_REF
 ARG OO7_REF
 ARG AUDIO_TOPOLOGY_REF
 ARG IWD_REF
+ARG URU_LEDS_REF
 
 FROM ${STEAM_BOOTSTRAP_REF} AS steam-bootstrap
 FROM ${FEX_REF} AS fex
@@ -80,7 +80,6 @@ FROM ${ARMADA_AURORA_REF} AS armada-aurora
 FROM ${ARMADA_SPLASH_REF} AS armada-splash
 FROM ${ARMADA_LOGOS_REF} AS armada-logos
 FROM ${OPENABL_UPDATER_REF} AS openabl-updater
-FROM ${ARMADA_RGB_REF} AS armada-rgb
 FROM ${ARMADA_SSC_REF} AS armada-ssc
 FROM ${DTBLOADER_REF} AS dtbloader
 FROM ${UMTP_RESPONDER_REF} AS umtp-responder
@@ -95,6 +94,7 @@ FROM ${MXPOWERD_REF} AS mxpowerd
 FROM ${OO7_REF} AS oo7
 FROM ${AUDIO_TOPOLOGY_REF} AS audio-topology
 FROM ${IWD_REF} AS iwd
+FROM ${URU_LEDS_REF} AS uru-leds
 
 FROM docker.io/library/node:22-slim AS decky-build
 WORKDIR /build/armada-control
@@ -158,7 +158,6 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=qcom-va-driver,source=/rpms,target=/packages/qcom-va-driver \
     --mount=type=bind,from=armada-splash,source=/rpms,target=/packages/armada-splash \
     --mount=type=bind,from=armada-logos,source=/rpms,target=/packages/armada-logos \
-    --mount=type=bind,from=armada-rgb,source=/rpms,target=/packages/armada-rgb \
     --mount=type=bind,from=armada-ssc,source=/rpms,target=/packages/armada-ssc \
     --mount=type=bind,from=openabl-updater,source=/rpms,target=/packages/openabl-updater \
     --mount=type=bind,from=dtbloader,source=/rpms,target=/packages/dtbloader \
@@ -177,6 +176,7 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=oo7,source=/,target=/packages/oo7 \
     --mount=type=bind,from=audio-topology,source=/,target=/packages/audio-topology \
     --mount=type=bind,from=iwd,source=/,target=/packages/iwd \
+    --mount=type=bind,from=uru-leds,source=/,target=/packages/uru-leds \
     --mount=type=cache,dst=/var/cache \
     --mount=type=cache,dst=/var/log \
     --mount=type=tmpfs,dst=/tmp \

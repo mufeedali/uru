@@ -1,0 +1,14 @@
+# Retroid Pocket 6: an HTR3212 drives four RGB segments around each stick.
+name = "Retroid Pocket 6"
+compatible = ["retroidpocket,rp6"]
+backlight = "ae94000.dsi.0"
+
+[[zone]]
+id = "left"
+label = "Left stick"
+backend = { type = "multicolor", leds = ["rgb:l1", "rgb:l2", "rgb:l3", "rgb:l4"] }
+
+[[zone]]
+id = "right"
+label = "Right stick"
+backend = { type = "multicolor", leds = ["rgb:r1", "rgb:r2", "rgb:r3", "rgb:r4"] }

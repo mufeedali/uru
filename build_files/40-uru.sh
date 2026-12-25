@@ -112,7 +112,8 @@ systemctl enable \
     systemd-sysext.service \
     uru-gamepad-target.service \
     uru-pwrkey-guard.service \
-    iwd.service
+    iwd.service \
+    uru-leds.service
 chmod 0600 /etc/NetworkManager/system-connections/uru-usb.nmconnection
 # oo7-daemon ships no D-Bus activation file, so it must start with the user session.
 # mxclockd schedules alarms/timers for the session; enable it so saved timers and

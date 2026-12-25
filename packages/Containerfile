@@ -171,3 +171,11 @@ RUN bash /build/packages/steamos-manager/build.sh
 
 FROM scratch AS steamos-manager
 COPY --from=steamos-manager-build /work/out/ /rpms/
+
+# uru-leds (Uru's LED service; in-tree Rust source)
+FROM rust-base AS uru-leds-build
+COPY uru-leds /build/packages/uru-leds
+RUN bash /build/packages/uru-leds/build.sh
+
+FROM scratch AS uru-leds
+COPY --from=uru-leds-build /work/out/ /

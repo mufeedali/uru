@@ -31,7 +31,6 @@ armada_rpms=(
     /packages/wireplumber/*.rpm
     /packages/armada-splash/*.rpm
     /packages/openabl-updater/*.rpm
-    /packages/armada-rgb/*.rpm
     /packages/armada-ssc/*.rpm
     /packages/armada-logos/*.rpm
     /packages/scx-scheds/scx-scheds-[0-9]*.rpm

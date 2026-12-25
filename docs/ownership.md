@@ -11,7 +11,7 @@ Status: 2026-12-24 against Armada `ace4239ce689e4dc24eea1dca7f45684eb9e9702` (`A
 
 ## Armada package stages
 
-All 31 stages resolved by `scripts/resolve-armada-refs.sh` are `ARMADA-TEMP`; `kernel` and `steamos-manager` are Uru stages built from Armada's recipes at the pin.
+All 30 stages resolved by `scripts/resolve-armada-refs.sh` are `ARMADA-TEMP`; `kernel` and `steamos-manager` are Uru stages built from Armada's recipes at the pin.
 
 | Stage | RP6 role | Next owner / exit |
 |---|---|---|
@@ -38,7 +38,7 @@ All 31 stages resolved by `scripts/resolve-armada-refs.sh` are `ARMADA-TEMP`; `k
 | `armada-splash` | Boot/reboot/poweroff splash | `OWN` or replace |
 | `armada-logos` | Armada branding | `DROP` / Uru branding |
 | `openabl-updater` | OpenABL images + updater | `UPSTREAM-BUILD`/`OWN` |
-| `armada-rgb` | RGB CLI/service/watcher | `OWN`; decide vs Picnic LEDs |
+| ~~`armada-rgb`~~ | RGB CLI/service/watcher | Replaced by Uru's `packages/uru-leds` |
 | `armada-ssc` | Sensor calibration registry | `OWN`: RP6 data only |
 | `dtbloader` | EFI DT loader | evaluate; `UPSTREAM-BUILD`/`DROP` |
 | `umtp-responder` | USB MTP responder | `UPSTREAM-BUILD`/Fedora or `DROP` |

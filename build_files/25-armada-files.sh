@@ -103,10 +103,7 @@ systemctl enable \
     usr-share-guestos-android.mount \
     armada-device-quirks.service \
     armada-panel-calibration.service \
-    armada-rgb.service \
     armada-steam-oobe-marker.service \
-    armada-rgb-brightness-watch.service \
-    armada-rgb-brightness-watch.path \
     armada-fixups.service \
     armada-update-reserve.service \
     armada-installer-visibility.service \

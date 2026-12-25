@@ -56,7 +56,6 @@ armada_pkgs=(
     armada-splash
     armada-logos
     openabl-updater
-    armada-rgb
     armada-ssc
     dtbloader
     umtp-responder

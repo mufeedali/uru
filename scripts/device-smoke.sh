@@ -214,6 +214,12 @@ check_wifi_backend() {
     ! systemctl is-active --quiet wpa_supplicant.service || { echo "wpa_supplicant running"; return 1; }
 }
 
+check_leds() {
+    systemctl is-active --quiet uru-leds.service || { echo "uru-leds not running"; return 1; }
+    [ "$(busctl get-property dev.mufeed.Uru.Leds1 /dev/mufeed/Uru/Leds1 \
+        dev.mufeed.Uru.Leds1 Available 2>/dev/null)" = "b true" ] || { echo "LEDs not available"; return 1; }
+}
+
 check_inputs() {
     local names missing=""
     names=$(for f in /sys/class/input/event*/device/name; do cat "${f}" 2>/dev/null; echo; done)
@@ -253,6 +259,7 @@ run_check "systemd-backlight available" check_systemd_backlight
 run_check "PipeWire audio sink" check_audio
 run_check "Wi-Fi connected" check_wifi
 run_check "Wi-Fi backend is iwd" check_wifi_backend
+run_check "stick LEDs served" check_leds
 run_check "required input devices" check_inputs
 run_check "RP6 kernel module policy" check_kernel_policy
 run_check "suspend hooks present" check_sleep_hooks
