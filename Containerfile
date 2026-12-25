@@ -50,6 +50,7 @@ ARG OO7_REF
 ARG AUDIO_TOPOLOGY_REF
 ARG IWD_REF
 ARG URU_LEDS_REF
+ARG MECHANIX_SETTINGS_REF
 
 FROM ${STEAM_BOOTSTRAP_REF} AS steam-bootstrap
 FROM ${FEX_REF} AS fex
@@ -95,6 +96,7 @@ FROM ${OO7_REF} AS oo7
 FROM ${AUDIO_TOPOLOGY_REF} AS audio-topology
 FROM ${IWD_REF} AS iwd
 FROM ${URU_LEDS_REF} AS uru-leds
+FROM ${MECHANIX_SETTINGS_REF} AS mechanix-settings
 
 FROM docker.io/library/node:22-slim AS decky-build
 WORKDIR /build/armada-control
@@ -177,6 +179,7 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=audio-topology,source=/,target=/packages/audio-topology \
     --mount=type=bind,from=iwd,source=/,target=/packages/iwd \
     --mount=type=bind,from=uru-leds,source=/,target=/packages/uru-leds \
+    --mount=type=bind,from=mechanix-settings,source=/,target=/packages/mechanix-settings \
     --mount=type=cache,dst=/var/cache \
     --mount=type=cache,dst=/var/log \
     --mount=type=tmpfs,dst=/tmp \

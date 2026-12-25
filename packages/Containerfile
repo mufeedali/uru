@@ -179,3 +179,11 @@ RUN bash /build/packages/uru-leds/build.sh
 
 FROM scratch AS uru-leds
 COPY --from=uru-leds-build /work/out/ /
+
+# mechanix-settings (Dhanish's feat/nm + uru/patches; replaces Mecha's canary RPM)
+FROM nfpm-base AS mechanix-settings-build
+COPY mechanix-settings /build/packages/mechanix-settings
+RUN bash /build/packages/mechanix-settings/build.sh
+
+FROM scratch AS mechanix-settings
+COPY --from=mechanix-settings-build /work/out/ /

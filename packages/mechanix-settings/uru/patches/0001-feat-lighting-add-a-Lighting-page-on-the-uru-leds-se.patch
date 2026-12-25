@@ -1,0 +1,1639 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mufeed Ali <me@mufeed.dev>
+Date: Sat, 26 Dec 2026 00:01:05 +0530
+Subject: [PATCH 1/2] feat(lighting): add a Lighting page on the uru-leds
+ service
+
+---
+ lib/app_blocs.dart                            |  10 +
+ lib/app_repositories.dart                     |   5 +
+ lib/core/constants/app_routes.dart            |   1 +
+ lib/core/exceptions/lighting_exceptions.dart  |  26 ++
+ .../lighting/blocs/lighting_bloc.dart         | 152 +++++++++++
+ .../lighting/blocs/lighting_event.dart        |  57 ++++
+ .../lighting/blocs/lighting_state.dart        |  33 +++
+ .../lighting/data/models/lighting.dart        | 123 +++++++++
+ .../repositories/lighting_repository.dart     |  17 ++
+ .../lighting_repository_impl.dart             |  94 +++++++
+ .../data/services/lighting_service.dart       |  72 ++++++
+ .../presentation/screens/lighting_screen.dart | 243 ++++++++++++++++++
+ .../widgets/lighting_color_picker.dart        | 166 ++++++++++++
+ .../screens/settings_menu_screen.dart         |  16 ++
+ lib/l10n/app_en.arb                           |  11 +-
+ lib/l10n/app_localizations.dart               |  54 ++++
+ lib/l10n/app_localizations_en.dart            |  27 ++
+ lib/main.dart                                 |   2 +
+ .../lighting/blocs/lighting_bloc_test.dart    | 162 ++++++++++++
+ .../features/lighting/data/lighting_test.dart | 137 ++++++++++
+ 20 files changed, 1407 insertions(+), 1 deletion(-)
+ create mode 100644 lib/core/exceptions/lighting_exceptions.dart
+ create mode 100644 lib/features/lighting/blocs/lighting_bloc.dart
+ create mode 100644 lib/features/lighting/blocs/lighting_event.dart
+ create mode 100644 lib/features/lighting/blocs/lighting_state.dart
+ create mode 100644 lib/features/lighting/data/models/lighting.dart
+ create mode 100644 lib/features/lighting/data/repositories/lighting_repository.dart
+ create mode 100644 lib/features/lighting/data/repositories/lighting_repository_impl.dart
+ create mode 100644 lib/features/lighting/data/services/lighting_service.dart
+ create mode 100644 lib/features/lighting/presentation/screens/lighting_screen.dart
+ create mode 100644 lib/features/lighting/presentation/widgets/lighting_color_picker.dart
+ create mode 100644 test/features/lighting/blocs/lighting_bloc_test.dart
+ create mode 100644 test/features/lighting/data/lighting_test.dart
+
+diff --git a/lib/app_blocs.dart b/lib/app_blocs.dart
+index 68387cd..99e7c25 100644
+--- a/lib/app_blocs.dart
++++ b/lib/app_blocs.dart
+@@ -17,6 +17,9 @@ import 'package:mechanix_settings/features/display/data/repositories/display_rep
+ import 'package:mechanix_settings/features/language/blocs/language_bloc.dart';
+ import 'package:mechanix_settings/features/language/blocs/language_event.dart';
+ import 'package:mechanix_settings/features/language/data/repositories/language_repository.dart';
++import 'package:mechanix_settings/features/lighting/blocs/lighting_bloc.dart';
++import 'package:mechanix_settings/features/lighting/blocs/lighting_event.dart';
++import 'package:mechanix_settings/features/lighting/data/repositories/lighting_repository.dart';
+ import 'package:mechanix_settings/features/sound/blocs/sound_bloc.dart';
+ import 'package:mechanix_settings/features/sound/blocs/sound_event.dart';
+ import 'package:mechanix_settings/features/sound/data/repositories/sound_repository.dart';
+@@ -79,6 +82,13 @@ class AppBlocs extends StatelessWidget {
+             ..add(const DisplayInit())
+             ..add(const LoadDisplaySettings()),
+         ),
++        // Not lazy: the settings menu shows Lighting only once it knows there are lights.
++        BlocProvider<LightingBloc>(
++          lazy: false,
++          create: (context) =>
++              LightingBloc(context.read<LightingRepository>())
++                ..add(const LightingStarted()),
++        ),
+       ],
+       child: child,
+     );
+diff --git a/lib/app_repositories.dart b/lib/app_repositories.dart
+index 7c019d0..9b47e65 100644
+--- a/lib/app_repositories.dart
++++ b/lib/app_repositories.dart
+@@ -11,6 +11,8 @@ import 'package:mechanix_settings/features/date_time/data/repositories/date_time
+ import 'package:mechanix_settings/features/display/data/repositories/display_repository.dart';
+ import 'package:mechanix_settings/features/display/data/repositories/display_repository_impl.dart';
+ import 'package:mechanix_settings/features/language/data/repositories/language_repository.dart';
++import 'package:mechanix_settings/features/lighting/data/repositories/lighting_repository.dart';
++import 'package:mechanix_settings/features/lighting/data/repositories/lighting_repository_impl.dart';
+ import 'package:mechanix_settings/features/language/data/repositories/language_repository_impl.dart';
+ import 'package:mechanix_settings/features/sound/data/repositories/sound_repository.dart';
+ import 'package:mechanix_settings/features/sound/data/repositories/sound_repository_impl.dart';
+@@ -51,6 +53,9 @@ class AppRepositories extends StatelessWidget {
+         RepositoryProvider<DisplayRepository>(
+           create: (_) => DisplayRepositoryImpl(),
+         ),
++        RepositoryProvider<LightingRepository>(
++          create: (_) => LightingRepositoryImpl(),
++        ),
+       ],
+       child: child,
+     );
+diff --git a/lib/core/constants/app_routes.dart b/lib/core/constants/app_routes.dart
+index e6fdf4f..7f1de88 100644
+--- a/lib/core/constants/app_routes.dart
++++ b/lib/core/constants/app_routes.dart
+@@ -5,5 +5,6 @@ class AppRoutes {
+   static const about = '/about';
+   static const sound = '/sound';
+   static const language = '/language';
++  static const lighting = '/lighting';
+ }
+ 
+diff --git a/lib/core/exceptions/lighting_exceptions.dart b/lib/core/exceptions/lighting_exceptions.dart
+new file mode 100644
+index 0000000..5aeb3a1
+--- /dev/null
++++ b/lib/core/exceptions/lighting_exceptions.dart
+@@ -0,0 +1,26 @@
++abstract class LightingException implements Exception {
++  final String message;
++
++  const LightingException(this.message);
++
++  @override
++  String toString() => message;
++}
++
++class LightingLoadException extends LightingException {
++  const LightingLoadException([
++    super.message = 'Failed to read the lighting settings.',
++  ]);
++}
++
++class LightingUpdateException extends LightingException {
++  const LightingUpdateException([
++    super.message = 'Failed to update the lighting.',
++  ]);
++}
++
++class LightingNotAllowedException extends LightingException {
++  const LightingNotAllowedException([
++    super.message = 'Not allowed to change the lighting.',
++  ]);
++}
+diff --git a/lib/features/lighting/blocs/lighting_bloc.dart b/lib/features/lighting/blocs/lighting_bloc.dart
+new file mode 100644
+index 0000000..1aedf2f
+--- /dev/null
++++ b/lib/features/lighting/blocs/lighting_bloc.dart
+@@ -0,0 +1,152 @@
++import 'dart:async';
++
++import 'package:flutter_bloc/flutter_bloc.dart';
++import 'package:mechanix_settings/core/exceptions/lighting_exceptions.dart';
++import 'package:mechanix_settings/core/utils/app_logger.dart';
++import 'package:mechanix_settings/features/lighting/data/models/lighting.dart';
++import 'package:mechanix_settings/features/lighting/data/repositories/lighting_repository.dart';
++import 'lighting_event.dart';
++import 'lighting_state.dart';
++
++class LightingBloc extends Bloc<LightingEvent, LightingState> {
++  final LightingRepository _repository;
++  StreamSubscription<void>? _changes;
++
++  /// Updates sent but not yet answered. Change signals that arrive meanwhile are our own
++  /// echoes and would drag the controls back mid-gesture, so the refresh waits for the last.
++  int _inFlight = 0;
++
++  LightingBloc(this._repository) : super(const LightingState()) {
++    on<LightingStarted>(_onStarted);
++    on<LightingRefreshed>(_onRefreshed);
++    on<LightingEnabledChanged>(
++      (e, emit) => _update(
++        emit,
++        state.settings.copyWith(enabled: e.enabled),
++        () => _repository.setEnabled(e.enabled),
++      ),
++    );
++    on<LightingLinkedChanged>(
++      (e, emit) => _update(
++        emit,
++        _linked(state.settings, e.linked),
++        () => _repository.setLinked(e.linked),
++      ),
++    );
++    on<LightingFollowDisplayChanged>(
++      (e, emit) => _update(
++        emit,
++        state.settings.copyWith(followDisplay: e.follow),
++        () => _repository.setFollowDisplay(e.follow),
++      ),
++    );
++    on<LightingZoneChanged>(_onZoneChanged);
++  }
++
++  Future<void> _onStarted(
++    LightingStarted event,
++    Emitter<LightingState> emit,
++  ) async {
++    if (!await _repository.isAvailable()) {
++      emit(state.copyWith(status: LightingStatus.unavailable));
++      return;
++    }
++    emit(state.copyWith(status: LightingStatus.loading));
++    await _changes?.cancel();
++    _changes = _repository.changes.listen((_) {
++      if (_inFlight == 0) add(const LightingRefreshed());
++    });
++    await _load(emit);
++  }
++
++  Future<void> _onRefreshed(
++    LightingRefreshed event,
++    Emitter<LightingState> emit,
++  ) => _load(emit);
++
++  Future<void> _load(Emitter<LightingState> emit) async {
++    try {
++      final settings = await _repository.load();
++      emit(
++        state.copyWith(
++          status: settings.available
++              ? LightingStatus.loaded
++              : LightingStatus.unavailable,
++          settings: settings,
++        ),
++      );
++    } on LightingException catch (e, stack) {
++      AppLogger.e('LightingBloc: load failed', error: e, stack: stack);
++      emit(
++        state.copyWith(
++          status: LightingStatus.error,
++          error: LightingError.loadFailed,
++        ),
++      );
++    }
++  }
++
++  Future<void> _onZoneChanged(
++    LightingZoneChanged event,
++    Emitter<LightingState> emit,
++  ) {
++    final next = state.settings.withZone(
++      event.zone,
++      color: event.color,
++      brightness: event.brightness,
++    );
++    final zone = next.zones.where((z) => z.id == event.zone).firstOrNull;
++    if (zone == null) return Future.value();
++    return _update(
++      emit,
++      next,
++      () => _repository.setZone(zone.id, zone.color, zone.brightness),
++    );
++  }
++
++  /// Shows the change at once, sends it, and puts the service's view back if it failed.
++  Future<void> _update(
++    Emitter<LightingState> emit,
++    LightingSettings optimistic,
++    Future<void> Function() send,
++  ) async {
++    emit(state.copyWith(settings: optimistic));
++    _inFlight++;
++    LightingError? error;
++    try {
++      await send();
++    } on LightingNotAllowedException {
++      error = LightingError.notAllowed;
++    } on LightingException catch (e, stack) {
++      AppLogger.e('LightingBloc: update failed', error: e, stack: stack);
++      error = LightingError.updateFailed;
++    } finally {
++      _inFlight--;
++    }
++    if (error != null) {
++      emit(state.copyWith(status: LightingStatus.error, error: error));
++    }
++    if (_inFlight == 0) await _load(emit);
++  }
++
++  /// Linking makes every zone take the first zone's settings (as the service does).
++  static LightingSettings _linked(LightingSettings settings, bool linked) {
++    if (!linked || settings.zones.isEmpty) {
++      return settings.copyWith(linked: linked);
++    }
++    final first = settings.zones.first;
++    return settings.copyWith(
++      linked: true,
++      zones: [
++        for (final zone in settings.zones)
++          zone.copyWith(color: first.color, brightness: first.brightness),
++      ],
++    );
++  }
++
++  @override
++  Future<void> close() async {
++    await _changes?.cancel();
++    return super.close();
++  }
++}
+diff --git a/lib/features/lighting/blocs/lighting_event.dart b/lib/features/lighting/blocs/lighting_event.dart
+new file mode 100644
+index 0000000..4e3456c
+--- /dev/null
++++ b/lib/features/lighting/blocs/lighting_event.dart
+@@ -0,0 +1,57 @@
++import 'package:equatable/equatable.dart';
++
++abstract class LightingEvent extends Equatable {
++  const LightingEvent();
++
++  @override
++  List<Object?> get props => [];
++}
++
++/// Looks for the LED service, loads the settings and follows changes.
++class LightingStarted extends LightingEvent {
++  const LightingStarted();
++}
++
++/// The service reported a change.
++class LightingRefreshed extends LightingEvent {
++  const LightingRefreshed();
++}
++
++class LightingEnabledChanged extends LightingEvent {
++  final bool enabled;
++
++  const LightingEnabledChanged(this.enabled);
++
++  @override
++  List<Object?> get props => [enabled];
++}
++
++class LightingLinkedChanged extends LightingEvent {
++  final bool linked;
++
++  const LightingLinkedChanged(this.linked);
++
++  @override
++  List<Object?> get props => [linked];
++}
++
++class LightingFollowDisplayChanged extends LightingEvent {
++  final bool follow;
++
++  const LightingFollowDisplayChanged(this.follow);
++
++  @override
++  List<Object?> get props => [follow];
++}
++
++/// A zone's colour (0xRRGGBB) and/or brightness (0-255).
++class LightingZoneChanged extends LightingEvent {
++  final String zone;
++  final int? color;
++  final int? brightness;
++
++  const LightingZoneChanged(this.zone, {this.color, this.brightness});
++
++  @override
++  List<Object?> get props => [zone, color, brightness];
++}
+diff --git a/lib/features/lighting/blocs/lighting_state.dart b/lib/features/lighting/blocs/lighting_state.dart
+new file mode 100644
+index 0000000..ea7b07c
+--- /dev/null
++++ b/lib/features/lighting/blocs/lighting_state.dart
+@@ -0,0 +1,33 @@
++import 'package:equatable/equatable.dart';
++import 'package:mechanix_settings/features/lighting/data/models/lighting.dart';
++
++class LightingState extends Equatable {
++  final LightingStatus status;
++  final LightingSettings settings;
++  final LightingError? error;
++
++  const LightingState({
++    this.status = LightingStatus.initial,
++    this.settings = const LightingSettings(),
++    this.error,
++  });
++
++  /// Whether to offer the Lighting page at all.
++  bool get hasLights =>
++      status != LightingStatus.initial &&
++      status != LightingStatus.unavailable &&
++      settings.available;
++
++  LightingState copyWith({
++    LightingStatus? status,
++    LightingSettings? settings,
++    LightingError? error,
++  }) => LightingState(
++    status: status ?? this.status,
++    settings: settings ?? this.settings,
++    error: error,
++  );
++
++  @override
++  List<Object?> get props => [status, settings, error];
++}
+diff --git a/lib/features/lighting/data/models/lighting.dart b/lib/features/lighting/data/models/lighting.dart
+new file mode 100644
+index 0000000..32057e3
+--- /dev/null
++++ b/lib/features/lighting/data/models/lighting.dart
+@@ -0,0 +1,123 @@
++import 'package:dbus/dbus.dart';
++import 'package:equatable/equatable.dart';
++
++enum LightingStatus { initial, loading, loaded, unavailable, error }
++
++enum LightingError { loadFailed, updateFailed, notAllowed }
++
++/// One independently lit part of the device (on the Retroid Pocket 6, a stick ring).
++class LightingZone extends Equatable {
++  final String id;
++  final String label;
++
++  /// 0xRRGGBB.
++  final int color;
++
++  /// 0-255.
++  final int brightness;
++
++  const LightingZone({
++    required this.id,
++    required this.label,
++    required this.color,
++    required this.brightness,
++  });
++
++  LightingZone copyWith({int? color, int? brightness}) => LightingZone(
++    id: id,
++    label: label,
++    color: color ?? this.color,
++    brightness: brightness ?? this.brightness,
++  );
++
++  @override
++  List<Object?> get props => [id, label, color, brightness];
++}
++
++/// The LED service's state, as `dev.mufeed.Uru.Leds1` reports it.
++class LightingSettings extends Equatable {
++  /// The device has lights the service can drive.
++  final bool available;
++  final bool enabled;
++
++  /// Every zone shares the first zone's colour and brightness.
++  final bool linked;
++
++  /// The lights scale with the display brightness.
++  final bool followDisplay;
++  final List<LightingZone> zones;
++
++  const LightingSettings({
++    this.available = false,
++    this.enabled = false,
++    this.linked = true,
++    this.followDisplay = true,
++    this.zones = const [],
++  });
++
++  /// Reads the interface's properties (from `GetAll`).
++  factory LightingSettings.fromProperties(Map<String, DBusValue> properties) {
++    bool flag(String name, bool fallback) {
++      final value = properties[name];
++      return value is DBusBoolean ? value.value : fallback;
++    }
++
++    final zones = <LightingZone>[];
++    final raw = properties['Zones'];
++    if (raw is DBusArray) {
++      for (final child in raw.children) {
++        if (child is! DBusStruct || child.children.length != 4) continue;
++        final [id, label, color, brightness] = child.children;
++        if (id is DBusString &&
++            label is DBusString &&
++            color is DBusUint32 &&
++            brightness is DBusByte) {
++          zones.add(
++            LightingZone(
++              id: id.value,
++              label: label.value,
++              color: color.value & 0xFFFFFF,
++              brightness: brightness.value,
++            ),
++          );
++        }
++      }
++    }
++
++    return LightingSettings(
++      available: flag('Available', false) && zones.isNotEmpty,
++      enabled: flag('Enabled', false),
++      linked: flag('Linked', true),
++      followDisplay: flag('FollowDisplay', true),
++      zones: zones,
++    );
++  }
++
++  LightingSettings copyWith({
++    bool? enabled,
++    bool? linked,
++    bool? followDisplay,
++    List<LightingZone>? zones,
++  }) => LightingSettings(
++    available: available,
++    enabled: enabled ?? this.enabled,
++    linked: linked ?? this.linked,
++    followDisplay: followDisplay ?? this.followDisplay,
++    zones: zones ?? this.zones,
++  );
++
++  /// The zone, with the change applied; while linked, every zone takes it (as the service does).
++  LightingSettings withZone(String id, {int? color, int? brightness}) =>
++      copyWith(
++        zones: [
++          for (final zone in zones)
++            if (linked || zone.id == id)
++              zone.copyWith(color: color, brightness: brightness)
++            else
++              zone,
++        ],
++      );
++
++  @override
++  List<Object?> get props => [available, enabled, linked, followDisplay, zones];
++}
+diff --git a/lib/features/lighting/data/repositories/lighting_repository.dart b/lib/features/lighting/data/repositories/lighting_repository.dart
+new file mode 100644
+index 0000000..e4d953e
+--- /dev/null
++++ b/lib/features/lighting/data/repositories/lighting_repository.dart
+@@ -0,0 +1,17 @@
++import 'package:mechanix_settings/features/lighting/data/models/lighting.dart';
++
++abstract class LightingRepository {
++  /// Whether this device has lights at all.
++  Future<bool> isAvailable();
++  Future<LightingSettings> load();
++
++  /// Fires whenever the lighting changes, from this app or elsewhere.
++  Stream<void> get changes;
++  Future<void> setEnabled(bool enabled);
++  Future<void> setLinked(bool linked);
++  Future<void> setFollowDisplay(bool follow);
++
++  /// Slider drags call this many times a second; only the latest value per zone is sent.
++  Future<void> setZone(String id, int color, int brightness);
++  Future<void> close();
++}
+diff --git a/lib/features/lighting/data/repositories/lighting_repository_impl.dart b/lib/features/lighting/data/repositories/lighting_repository_impl.dart
+new file mode 100644
+index 0000000..53fd71a
+--- /dev/null
++++ b/lib/features/lighting/data/repositories/lighting_repository_impl.dart
+@@ -0,0 +1,94 @@
++import 'dart:async';
++
++import 'package:dbus/dbus.dart';
++import 'package:mechanix_settings/core/exceptions/lighting_exceptions.dart';
++import 'package:mechanix_settings/core/utils/app_logger.dart';
++import 'package:mechanix_settings/features/lighting/data/models/lighting.dart';
++import 'package:mechanix_settings/features/lighting/data/services/lighting_service.dart';
++import 'lighting_repository.dart';
++
++class LightingRepositoryImpl implements LightingRepository {
++  final LightingService _service;
++
++  /// The latest colour and brightness waiting to be sent, per zone.
++  final Map<String, (int, int)> _pending = {};
++  final Map<String, Future<void>> _sending = {};
++
++  LightingRepositoryImpl({LightingService? service})
++    : _service = service ?? LightingService();
++
++  @override
++  Future<bool> isAvailable() async {
++    try {
++      return await _service.isPresent();
++    } catch (e, stack) {
++      AppLogger.e(
++        'Lighting: cannot look for the LED service: $e',
++        stack: stack,
++      );
++      return false;
++    }
++  }
++
++  @override
++  Future<LightingSettings> load() async {
++    try {
++      return await _service.read();
++    } catch (e, stack) {
++      AppLogger.e('Lighting: cannot read settings: $e', stack: stack);
++      throw const LightingLoadException();
++    }
++  }
++
++  @override
++  Stream<void> get changes => _service.changes;
++
++  @override
++  Future<void> setEnabled(bool enabled) =>
++      _guard(() => _service.setEnabled(enabled));
++
++  @override
++  Future<void> setLinked(bool linked) =>
++      _guard(() => _service.setLinked(linked));
++
++  @override
++  Future<void> setFollowDisplay(bool follow) =>
++      _guard(() => _service.setFollowDisplay(follow));
++
++  @override
++  Future<void> setZone(String id, int color, int brightness) {
++    _pending[id] = (color, brightness);
++    // The callback must not return the removed future: whenComplete would wait on itself.
++    return _sending[id] ??= _drain(id).whenComplete(() {
++      _sending.remove(id);
++    });
++  }
++
++  /// Sends the zone's pending value, then whatever arrived meanwhile, until none is left.
++  Future<void> _drain(String id) async {
++    while (true) {
++      final next = _pending.remove(id);
++      if (next == null) return;
++      final (color, brightness) = next;
++      await _guard(() => _service.setZone(id, color, brightness));
++    }
++  }
++
++  Future<void> _guard(Future<void> Function() call) async {
++    try {
++      await call();
++    } on DBusMethodResponseException catch (e, stack) {
++      AppLogger.e('Lighting: $e', stack: stack);
++      if (e.errorName == 'org.freedesktop.DBus.Error.AccessDenied') {
++        throw const LightingNotAllowedException();
++      }
++      throw const LightingUpdateException();
++    } catch (e, stack) {
++      AppLogger.e('Lighting: update failed: $e', stack: stack);
++      throw const LightingUpdateException();
++    }
++  }
++
++  @override
++  Future<void> close() => _service.close();
++}
+diff --git a/lib/features/lighting/data/services/lighting_service.dart b/lib/features/lighting/data/services/lighting_service.dart
+new file mode 100644
+index 0000000..c68e65b
+--- /dev/null
++++ b/lib/features/lighting/data/services/lighting_service.dart
+@@ -0,0 +1,72 @@
++import 'dart:async';
++
++import 'package:dbus/dbus.dart';
++import 'package:mechanix_settings/features/lighting/data/models/lighting.dart';
++
++/// Talks to the system LED service (`dev.mufeed.Uru.Leds1`). Changes are checked against polkit
++/// by the service, which grants them to the active local session.
++class LightingService {
++  static const String busName = 'dev.mufeed.Uru.Leds1';
++  static const String objectPath = '/dev/mufeed/Uru/Leds1';
++  static const String interface = 'dev.mufeed.Uru.Leds1';
++
++  final DBusClient? _injectedClient;
++  DBusClient? _client;
++  DBusRemoteObject? _object;
++
++  LightingService({DBusClient? client}) : _injectedClient = client;
++
++  DBusRemoteObject get _remote {
++    _client ??= _injectedClient ?? DBusClient.system();
++    return _object ??= DBusRemoteObject(
++      _client!,
++      name: busName,
++      path: DBusObjectPath(objectPath),
++    );
++  }
++
++  /// Whether the service is installed (or running); devices without it have no lights.
++  Future<bool> isPresent() async {
++    _remote;
++    final names = await _client!.listNames();
++    if (names.contains(busName)) return true;
++    final activatable = await _client!.listActivatableNames();
++    return activatable.contains(busName);
++  }
++
++  Future<LightingSettings> read() async => LightingSettings.fromProperties(
++    await _remote.getAllProperties(interface),
++  );
++
++  /// Fires whenever the service reports a change, from this app or anyone else.
++  Stream<void> get changes => _remote.propertiesChanged
++      .where((signal) => signal.propertiesInterface == interface)
++      .map((_) {});
++
++  Future<void> setEnabled(bool enabled) =>
++      _call('SetEnabled', [DBusBoolean(enabled)]);
++
++  Future<void> setLinked(bool linked) =>
++      _call('SetLinked', [DBusBoolean(linked)]);
++
++  Future<void> setFollowDisplay(bool follow) =>
++      _call('SetFollowDisplay', [DBusBoolean(follow)]);
++
++  Future<void> setZone(String id, int color, int brightness) => _call(
++    'SetZone',
++    [DBusString(id), DBusUint32(color & 0xFFFFFF), DBusByte(brightness)],
++  );
++
++  Future<void> _call(String method, List<DBusValue> args) => _remote.callMethod(
++    interface,
++    method,
++    args,
++    replySignature: DBusSignature(''),
++  );
++
++  Future<void> close() async {
++    if (_injectedClient == null) await _client?.close();
++    _client = null;
++    _object = null;
++  }
++}
+diff --git a/lib/features/lighting/presentation/screens/lighting_screen.dart b/lib/features/lighting/presentation/screens/lighting_screen.dart
+new file mode 100644
+index 0000000..e573cc3
+--- /dev/null
++++ b/lib/features/lighting/presentation/screens/lighting_screen.dart
+@@ -0,0 +1,243 @@
++import 'dart:ui';
++
++import 'package:flutter/material.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
++import 'package:mechanix_settings/core/constants/icons.dart';
++import 'package:mechanix_settings/features/lighting/blocs/lighting_bloc.dart';
++import 'package:mechanix_settings/features/lighting/blocs/lighting_event.dart';
++import 'package:mechanix_settings/features/lighting/blocs/lighting_state.dart';
++import 'package:mechanix_settings/features/lighting/data/models/lighting.dart';
++import 'package:mechanix_settings/features/lighting/presentation/widgets/lighting_color_picker.dart';
++import 'package:mechanix_settings/l10n/app_localizations.dart';
++import 'package:widgets/widgets.dart';
++
++class LightingScreen extends StatefulWidget {
++  const LightingScreen({super.key});
++
++  @override
++  State<LightingScreen> createState() => _LightingScreenState();
++}
++
++class _LightingScreenState extends State<LightingScreen> {
++  @override
++  void initState() {
++    super.initState();
++    context.read<LightingBloc>().add(const LightingRefreshed());
++  }
++
++  static String errorMessage(AppLocalizations l10n, LightingError error) =>
++      switch (error) {
++        LightingError.loadFailed => l10n.failedToGetLighting,
++        LightingError.updateFailed => l10n.failedToUpdateLighting,
++        LightingError.notAllowed => l10n.lightingNotAllowed,
++      };
++
++  @override
++  Widget build(BuildContext context) {
++    final l10n = AppLocalizations.of(context)!;
++    final theme = Theme.of(context);
++
++    return BlocListener<LightingBloc, LightingState>(
++      listenWhen: (previous, current) =>
++          current.error != null && current.error != previous.error,
++      listener: (context, state) {
++        ScaffoldMessenger.of(context).showSnackBar(
++          SnackBar(
++            content: Text(errorMessage(l10n, state.error!)),
++            backgroundColor: theme.colorScheme.error,
++          ),
++        );
++      },
++      child: Scaffold(
++        backgroundColor: theme.colorScheme.surfaceContainerLowest,
++        appBar: MechanixAppBar.small(
++          primary: false,
++          leading: MechanixIconButton.standard(
++            size: IconButtonSize.small,
++            icon: ImageIcon(
++              const AssetImage(SettingIcons.back),
++              color: theme.colorScheme.onSurface,
++            ),
++            onPressed: () => Navigator.pop(context),
++          ),
++          titleSpacing: 0,
++          leadingWidth: 48,
++          title: Text(
++            l10n.lightingSettings.toUpperCase(),
++            style: theme.textTheme.headlineSmall!.copyWith(
++              color: theme.colorScheme.onSurface,
++            ),
++          ),
++          backgroundColor: Colors.transparent,
++        ),
++        body: ScrollConfiguration(
++          behavior: ScrollConfiguration.of(context).copyWith(
++            scrollbars: false,
++            dragDevices: {PointerDeviceKind.touch, PointerDeviceKind.mouse},
++          ),
++          child: BlocBuilder<LightingBloc, LightingState>(
++            builder: (context, state) {
++              final settings = state.settings;
++              final bloc = context.read<LightingBloc>();
++              final zones = settings.linked
++                  ? settings.zones.take(1).toList()
++                  : settings.zones;
++
++              return SingleChildScrollView(
++                child: Column(
++                  spacing: 8,
++                  crossAxisAlignment: CrossAxisAlignment.start,
++                  children: [
++                    _SwitchTile(
++                      key: const ValueKey('lighting_enabled_tile'),
++                      label: l10n.lightingEnabled,
++                      value: settings.enabled,
++                      onChanged: (v) => bloc.add(LightingEnabledChanged(v)),
++                    ),
++                    if (settings.zones.length > 1)
++                      _SwitchTile(
++                        key: const ValueKey('lighting_linked_tile'),
++                        label: l10n.lightingLinked,
++                        value: settings.linked,
++                        onChanged: (v) => bloc.add(LightingLinkedChanged(v)),
++                      ),
++                    _SwitchTile(
++                      key: const ValueKey('lighting_follow_tile'),
++                      label: l10n.lightingFollowDisplay,
++                      value: settings.followDisplay,
++                      onChanged: (v) =>
++                          bloc.add(LightingFollowDisplayChanged(v)),
++                    ),
++                    for (final zone in zones)
++                      _ZoneSection(
++                        key: ValueKey('lighting_zone_${zone.id}'),
++                        zone: zone,
++                        title: settings.linked ? null : zone.label,
++                        enabled: settings.enabled,
++                      ),
++                  ],
++                ),
++              );
++            },
++          ),
++        ),
++      ),
++    );
++  }
++}
++
++class _SwitchTile extends StatelessWidget {
++  final String label;
++  final bool value;
++  final ValueChanged<bool> onChanged;
++
++  const _SwitchTile({
++    super.key,
++    required this.label,
++    required this.value,
++    required this.onChanged,
++  });
++
++  @override
++  Widget build(BuildContext context) {
++    final l10n = AppLocalizations.of(context)!;
++    return MechanixListTile(
++      contentPadding: const EdgeInsets.symmetric(vertical: 18, horizontal: 24),
++      height: 76,
++      labelText: label,
++      trailingWidgets: [
++        MechanixSwitch(
++          value: value,
++          labelOn: l10n.onToggle,
++          labelOff: l10n.offToggle,
++          onChanged: onChanged,
++        ),
++      ],
++    );
++  }
++}
++
++/// Brightness and colour of one zone (or of all of them while linked).
++class _ZoneSection extends StatelessWidget {
++  final LightingZone zone;
++  final String? title;
++  final bool enabled;
++
++  const _ZoneSection({
++    super.key,
++    required this.zone,
++    this.title,
++    required this.enabled,
++  });
++
++  @override
++  Widget build(BuildContext context) {
++    final l10n = AppLocalizations.of(context)!;
++    final theme = Theme.of(context);
++    final bloc = context.read<LightingBloc>();
++
++    return Column(
++      spacing: 8,
++      crossAxisAlignment: CrossAxisAlignment.start,
++      children: [
++        if (title != null)
++          Padding(
++            padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
++            child: Text(
++              title!.toUpperCase(),
++              style: theme.textTheme.labelLarge!.copyWith(
++                color: theme.colorScheme.onPrimaryFixed,
++              ),
++            ),
++          ),
++        MechanixListTile(
++          contentPadding: const EdgeInsets.symmetric(
++            vertical: 18,
++            horizontal: 24,
++          ),
++          labelText: l10n.brightness,
++          trailingWidgets: [
++            Text(
++              '${(zone.brightness * 100 / 255).round()} %',
++              style: theme.textTheme.titleMedium!.copyWith(
++                color: theme.colorScheme.onPrimary,
++                fontFamily: MechanixFontFamily.geistMono,
++              ),
++            ),
++          ],
++        ),
++        Padding(
++          padding: const EdgeInsets.symmetric(horizontal: 20),
++          child: MechanixSlider(
++            value: (zone.brightness / 255).clamp(0.0, 1.0),
++            min: 0,
++            max: 1,
++            size: MechanixSliderSize.medium,
++            showValueLabel: false,
++            // A null callback disables the slider while the lights are off.
++            onChanged: enabled
++                ? (v) => bloc.add(
++                    LightingZoneChanged(zone.id, brightness: (v * 255).round()),
++                  )
++                : null,
++          ),
++        ),
++        MechanixListTile(
++          contentPadding: const EdgeInsets.symmetric(
++            vertical: 18,
++            horizontal: 24,
++          ),
++          labelText: l10n.lightingColor,
++        ),
++        Padding(
++          padding: const EdgeInsets.symmetric(horizontal: 24),
++          child: LightingColorPicker(
++            color: zone.color,
++            enabled: enabled,
++            onChanged: (c) => bloc.add(LightingZoneChanged(zone.id, color: c)),
++          ),
++        ),
++      ],
++    );
++  }
++}
+diff --git a/lib/features/lighting/presentation/widgets/lighting_color_picker.dart b/lib/features/lighting/presentation/widgets/lighting_color_picker.dart
+new file mode 100644
+index 0000000..d69d638
+--- /dev/null
++++ b/lib/features/lighting/presentation/widgets/lighting_color_picker.dart
+@@ -0,0 +1,166 @@
++import 'package:flutter/material.dart';
++import 'package:mechanix_settings/core/theme/app_theme.dart';
++
++/// Preset swatches plus a hue bar for anything in between.
++class LightingColorPicker extends StatelessWidget {
++  /// 0xRRGGBB.
++  final int color;
++  final ValueChanged<int> onChanged;
++  final bool enabled;
++
++  static const List<int> presets = [
++    0xFFFFFF,
++    0xFF0000,
++    0xFF8000,
++    0xFFD000,
++    0x00FF00,
++    0x00C8FF,
++    0x0040FF,
++    0x8000FF,
++    0xFF00C0,
++  ];
++
++  const LightingColorPicker({
++    super.key,
++    required this.color,
++    required this.onChanged,
++    this.enabled = true,
++  });
++
++  @override
++  Widget build(BuildContext context) {
++    return Opacity(
++      opacity: enabled ? 1 : 0.4,
++      child: IgnorePointer(
++        ignoring: !enabled,
++        child: Column(
++          crossAxisAlignment: CrossAxisAlignment.start,
++          children: [
++            Wrap(
++              spacing: 12,
++              runSpacing: 12,
++              children: [
++                for (final preset in presets)
++                  _Swatch(
++                    color: preset,
++                    selected: preset == color,
++                    onTap: () => onChanged(preset),
++                  ),
++              ],
++            ),
++            const SizedBox(height: 16),
++            _HueBar(color: color, onChanged: onChanged),
++          ],
++        ),
++      ),
++    );
++  }
++}
++
++class _Swatch extends StatelessWidget {
++  final int color;
++  final bool selected;
++  final VoidCallback onTap;
++
++  const _Swatch({
++    required this.color,
++    required this.selected,
++    required this.onTap,
++  });
++
++  @override
++  Widget build(BuildContext context) {
++    return GestureDetector(
++      onTap: onTap,
++      child: Container(
++        width: 40,
++        height: 40,
++        padding: const EdgeInsets.all(3),
++        decoration: BoxDecoration(
++          border: Border.all(
++            color: selected ? AppColors.onSurface : Colors.transparent,
++            width: 2,
++          ),
++        ),
++        child: ColoredBox(color: Color(0xFF000000 | color)),
++      ),
++    );
++  }
++}
++
++/// Fully saturated colours by hue, matching the slider style of the rest of the app.
++class _HueBar extends StatelessWidget {
++  final int color;
++  final ValueChanged<int> onChanged;
++
++  const _HueBar({required this.color, required this.onChanged});
++
++  static int _colorAt(double fraction) =>
++      HSVColor.fromAHSV(
++        1,
++        fraction.clamp(0.0, 1.0) * 360,
++        1,
++        1,
++      ).toColor().toARGB32() &
++      0xFFFFFF;
++
++  @override
++  Widget build(BuildContext context) {
++    final hsv = HSVColor.fromColor(Color(0xFF000000 | color));
++    // Whites and greys have no hue; leave the thumb off the bar for them.
++    final double? position = hsv.saturation > 0.05 ? hsv.hue / 360 : null;
++
++    return LayoutBuilder(
++      builder: (context, constraints) {
++        final width = constraints.maxWidth;
++        const height = 36.0;
++        const thumbWidth = 8.0;
++        int at(double dx) => _colorAt(dx / width);
++
++        return GestureDetector(
++          onHorizontalDragUpdate: (d) => onChanged(at(d.localPosition.dx)),
++          onTapDown: (d) => onChanged(at(d.localPosition.dx)),
++          child: SizedBox(
++            width: width,
++            height: height,
++            child: Stack(
++              children: [
++                Positioned.fill(
++                  child: DecoratedBox(
++                    decoration: BoxDecoration(
++                      gradient: LinearGradient(
++                        colors: [
++                          for (var i = 0; i <= 6; i++)
++                            Color(0xFF000000 | _colorAt(i / 6)),
++                        ],
++                      ),
++                    ),
++                  ),
++                ),
++                if (position != null)
++                  Positioned(
++                    left: (position * width - thumbWidth / 2).clamp(
++                      0.0,
++                      width - thumbWidth,
++                    ),
++                    top: 0,
++                    bottom: 0,
++                    child: Container(
++                      width: thumbWidth,
++                      decoration: BoxDecoration(
++                        color: AppColors.onSurface,
++                        border: Border.all(
++                          color: AppColors.background,
++                          width: 2,
++                        ),
++                      ),
++                    ),
++                  ),
++              ],
++            ),
++          ),
++        );
++      },
++    );
++  }
++}
+diff --git a/lib/features/settings_menu/presentation/screens/settings_menu_screen.dart b/lib/features/settings_menu/presentation/screens/settings_menu_screen.dart
+index 7cad122..23fa194 100644
+--- a/lib/features/settings_menu/presentation/screens/settings_menu_screen.dart
++++ b/lib/features/settings_menu/presentation/screens/settings_menu_screen.dart
+@@ -1,6 +1,7 @@
+ import 'dart:ui';
+ 
+ import 'package:flutter/material.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
+ import 'package:mechanix_settings/core/constants/icons.dart';
+ import 'package:mechanix_settings/core/constants/app_routes.dart';
+ import 'package:mechanix_settings/core/theme/app_theme.dart';
+@@ -14,6 +15,7 @@ import 'package:mechanix_settings/features/wireless/presentation/screens/wireles
+ import 'package:mechanix_settings/features/date_time/presentation/screens/date_time_screen.dart';
+ import 'package:mechanix_settings/features/display/presentation/screens/display_screen.dart';
+ import 'package:mechanix_settings/features/battery/presentation/screens/battery_screen.dart';
++import 'package:mechanix_settings/features/lighting/blocs/lighting_bloc.dart';
+ import 'package:mechanix_settings/l10n/app_localizations.dart';
+ 
+ class SettingsMenuScreen extends StatefulWidget {
+@@ -116,6 +118,20 @@ class SettingsMenuScreenState extends State<SettingsMenuScreen> {
+                     },
+                   ),
+ 
++                  if (context.select((LightingBloc b) => b.state.hasLights))
++                    SectionItem(
++                      title: AppLocalizations.of(context)!.lighting,
++                      titleStyle: Theme.of(context).textTheme.bodyLarge,
++                      leading: const Icon(
++                        Icons.lightbulb_outline,
++                        size: 24,
++                        color: AppColors.onSurfaceVariant,
++                      ),
++                      onTap: () {
++                        Navigator.of(context).pushNamed(AppRoutes.lighting);
++                      },
++                    ),
++
+                   SectionItem(
+                     title: AppLocalizations.of(context)!.sound,
+                     titleStyle: Theme.of(context).textTheme.bodyLarge,
+diff --git a/lib/l10n/app_en.arb b/lib/l10n/app_en.arb
+index 41c3d7f..b4bcf56 100644
+--- a/lib/l10n/app_en.arb
++++ b/lib/l10n/app_en.arb
+@@ -748,5 +748,14 @@
+   "failedToGetDisplaySettings": "Failed to retrieve display settings.",
+   "failedToUpdateBrightness": "Failed to update brightness.",
+   "failedToUpdateAutoBrightness": "Failed to update auto brightness.",
+-  "failedToUpdateScreenTimeout": "Failed to update screen off time."
++  "failedToUpdateScreenTimeout": "Failed to update screen off time.",
++  "lighting": "Lighting",
++  "lightingSettings": "Settings / Lighting",
++  "lightingEnabled": "Lights",
++  "lightingLinked": "Same for all lights",
++  "lightingFollowDisplay": "Follow display brightness",
++  "lightingColor": "Color",
++  "failedToGetLighting": "Couldn't read the lighting settings",
++  "failedToUpdateLighting": "Couldn't change the lighting",
++  "lightingNotAllowed": "Not allowed to change the lighting"
+ }
+diff --git a/lib/l10n/app_localizations.dart b/lib/l10n/app_localizations.dart
+index c418859..0133006 100644
+--- a/lib/l10n/app_localizations.dart
++++ b/lib/l10n/app_localizations.dart
+@@ -2085,6 +2085,60 @@ abstract class AppLocalizations {
+   /// In en, this message translates to:
+   /// **'Failed to update screen off time.'**
+   String get failedToUpdateScreenTimeout;
++
++  /// No description provided for @lighting.
++  ///
++  /// In en, this message translates to:
++  /// **'Lighting'**
++  String get lighting;
++
++  /// No description provided for @lightingSettings.
++  ///
++  /// In en, this message translates to:
++  /// **'Settings / Lighting'**
++  String get lightingSettings;
++
++  /// No description provided for @lightingEnabled.
++  ///
++  /// In en, this message translates to:
++  /// **'Lights'**
++  String get lightingEnabled;
++
++  /// No description provided for @lightingLinked.
++  ///
++  /// In en, this message translates to:
++  /// **'Same for all lights'**
++  String get lightingLinked;
++
++  /// No description provided for @lightingFollowDisplay.
++  ///
++  /// In en, this message translates to:
++  /// **'Follow display brightness'**
++  String get lightingFollowDisplay;
++
++  /// No description provided for @lightingColor.
++  ///
++  /// In en, this message translates to:
++  /// **'Color'**
++  String get lightingColor;
++
++  /// No description provided for @failedToGetLighting.
++  ///
++  /// In en, this message translates to:
++  /// **'Couldn\'t read the lighting settings'**
++  String get failedToGetLighting;
++
++  /// No description provided for @failedToUpdateLighting.
++  ///
++  /// In en, this message translates to:
++  /// **'Couldn\'t change the lighting'**
++  String get failedToUpdateLighting;
++
++  /// No description provided for @lightingNotAllowed.
++  ///
++  /// In en, this message translates to:
++  /// **'Not allowed to change the lighting'**
++  String get lightingNotAllowed;
+ }
+ 
+ class _AppLocalizationsDelegate
+diff --git a/lib/l10n/app_localizations_en.dart b/lib/l10n/app_localizations_en.dart
+index 3afcf46..7e0982e 100644
+--- a/lib/l10n/app_localizations_en.dart
++++ b/lib/l10n/app_localizations_en.dart
+@@ -1107,4 +1107,31 @@ class AppLocalizationsEn extends AppLocalizations {
+ 
+   @override
+   String get failedToUpdateScreenTimeout => 'Failed to update screen off time.';
++
++  @override
++  String get lighting => 'Lighting';
++
++  @override
++  String get lightingSettings => 'Settings / Lighting';
++
++  @override
++  String get lightingEnabled => 'Lights';
++
++  @override
++  String get lightingLinked => 'Same for all lights';
++
++  @override
++  String get lightingFollowDisplay => 'Follow display brightness';
++
++  @override
++  String get lightingColor => 'Color';
++
++  @override
++  String get failedToGetLighting => 'Couldn\'t read the lighting settings';
++
++  @override
++  String get failedToUpdateLighting => 'Couldn\'t change the lighting';
++
++  @override
++  String get lightingNotAllowed => 'Not allowed to change the lighting';
+ }
+diff --git a/lib/main.dart b/lib/main.dart
+index aed588c..2034d90 100644
+--- a/lib/main.dart
++++ b/lib/main.dart
+@@ -19,6 +19,7 @@ import 'package:mechanix_settings/features/battery/presentation/screens/battery_
+ import 'package:mechanix_settings/features/about/presentation/screens/about_screen.dart';
+ import 'package:mechanix_settings/features/sound/presentation/screens/sound_screen.dart';
+ import 'package:mechanix_settings/features/language/presentation/screens/language_screen.dart';
++import 'package:mechanix_settings/features/lighting/presentation/screens/lighting_screen.dart';
+ import 'package:mechanix_settings/l10n/app_localizations.dart';
+ import 'package:mechanix_settings/app_blocs.dart';
+ import 'package:mechanix_settings/app_repositories.dart';
+@@ -115,6 +116,7 @@ class MechanixSettingsApp extends StatelessWidget {
+             AppRoutes.about: (_) => const AboutScreen(),
+             AppRoutes.sound: (_) => const SoundScreen(),
+             AppRoutes.language: (_) => const LanguageScreen(),
++            AppRoutes.lighting: (_) => const LightingScreen(),
+           },
+         );
+       },
+diff --git a/test/features/lighting/blocs/lighting_bloc_test.dart b/test/features/lighting/blocs/lighting_bloc_test.dart
+new file mode 100644
+index 0000000..bd87999
+--- /dev/null
++++ b/test/features/lighting/blocs/lighting_bloc_test.dart
+@@ -0,0 +1,162 @@
++import 'dart:async';
++
++import 'package:bloc_test/bloc_test.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:mechanix_settings/core/exceptions/lighting_exceptions.dart';
++import 'package:mechanix_settings/features/lighting/blocs/lighting_bloc.dart';
++import 'package:mechanix_settings/features/lighting/blocs/lighting_event.dart';
++import 'package:mechanix_settings/features/lighting/blocs/lighting_state.dart';
++import 'package:mechanix_settings/features/lighting/data/models/lighting.dart';
++import 'package:mechanix_settings/features/lighting/data/repositories/lighting_repository.dart';
++import 'package:mocktail/mocktail.dart';
++
++class MockLightingRepository extends Mock implements LightingRepository {}
++
++const left = LightingZone(
++  id: 'left',
++  label: 'Left stick',
++  color: 0xFF0000,
++  brightness: 180,
++);
++const right = LightingZone(
++  id: 'right',
++  label: 'Right stick',
++  color: 0x0000FF,
++  brightness: 20,
++);
++const settings = LightingSettings(
++  available: true,
++  enabled: true,
++  linked: false,
++  followDisplay: true,
++  zones: [left, right],
++);
++
++void main() {
++  late MockLightingRepository repository;
++  late StreamController<void> changes;
++
++  setUp(() {
++    repository = MockLightingRepository();
++    changes = StreamController<void>.broadcast();
++    when(() => repository.isAvailable()).thenAnswer((_) async => true);
++    when(() => repository.load()).thenAnswer((_) async => settings);
++    when(() => repository.changes).thenAnswer((_) => changes.stream);
++    when(() => repository.close()).thenAnswer((_) async {});
++  });
++
++  tearDown(() => changes.close());
++
++  test('starts with no lights to offer', () {
++    expect(LightingBloc(repository).state.hasLights, isFalse);
++  });
++
++  blocTest<LightingBloc, LightingState>(
++    'a device without the LED service has no Lighting page',
++    setUp: () =>
++        when(() => repository.isAvailable()).thenAnswer((_) async => false),
++    build: () => LightingBloc(repository),
++    act: (bloc) => bloc.add(const LightingStarted()),
++    expect: () => [const LightingState(status: LightingStatus.unavailable)],
++    verify: (bloc) {
++      expect(bloc.state.hasLights, isFalse);
++      verifyNever(() => repository.load());
++    },
++  );
++
++  blocTest<LightingBloc, LightingState>(
++    'loads the settings',
++    build: () => LightingBloc(repository),
++    act: (bloc) => bloc.add(const LightingStarted()),
++    expect: () => [
++      const LightingState(status: LightingStatus.loading),
++      const LightingState(status: LightingStatus.loaded, settings: settings),
++    ],
++    verify: (bloc) => expect(bloc.state.hasLights, isTrue),
++  );
++
++  blocTest<LightingBloc, LightingState>(
++    'a change elsewhere reloads',
++    build: () => LightingBloc(repository),
++    seed: () =>
++        const LightingState(status: LightingStatus.loaded, settings: settings),
++    act: (bloc) async {
++      bloc.add(const LightingStarted());
++      await Future<void>.delayed(Duration.zero);
++      when(
++        () => repository.load(),
++      ).thenAnswer((_) async => settings.copyWith(enabled: false));
++      changes.add(null);
++    },
++    wait: const Duration(milliseconds: 10),
++    verify: (bloc) => expect(bloc.state.settings.enabled, isFalse),
++  );
++
++  blocTest<LightingBloc, LightingState>(
++    'a zone change shows at once and is sent',
++    setUp: () => when(
++      () => repository.setZone(any(), any(), any()),
++    ).thenAnswer((_) async {}),
++    build: () => LightingBloc(repository),
++    seed: () =>
++        const LightingState(status: LightingStatus.loaded, settings: settings),
++    act: (bloc) => bloc.add(const LightingZoneChanged('right', brightness: 99)),
++    expect: () => [
++      LightingState(
++        status: LightingStatus.loaded,
++        settings: settings.copyWith(
++          zones: [left, right.copyWith(brightness: 99)],
++        ),
++      ),
++      const LightingState(status: LightingStatus.loaded, settings: settings),
++    ],
++    verify: (_) =>
++        verify(() => repository.setZone('right', 0x0000FF, 99)).called(1),
++  );
++
++  blocTest<LightingBloc, LightingState>(
++    'linking copies the first zone to the others',
++    setUp: () {
++      when(() => repository.setLinked(any())).thenAnswer((_) async {});
++      when(
++        () => repository.load(),
++      ).thenAnswer((_) => Completer<LightingSettings>().future);
++    },
++    build: () => LightingBloc(repository),
++    seed: () =>
++        const LightingState(status: LightingStatus.loaded, settings: settings),
++    act: (bloc) => bloc.add(const LightingLinkedChanged(true)),
++    expect: () => [
++      LightingState(
++        status: LightingStatus.loaded,
++        settings: settings.copyWith(
++          linked: true,
++          zones: [left, right.copyWith(color: 0xFF0000, brightness: 180)],
++        ),
++      ),
++    ],
++  );
++
++  blocTest<LightingBloc, LightingState>(
++    'a refused change says so and shows the service view again',
++    setUp: () => when(
++      () => repository.setEnabled(any()),
++    ).thenThrow(const LightingNotAllowedException()),
++    build: () => LightingBloc(repository),
++    seed: () =>
++        const LightingState(status: LightingStatus.loaded, settings: settings),
++    act: (bloc) => bloc.add(const LightingEnabledChanged(false)),
++    expect: () => [
++      LightingState(
++        status: LightingStatus.loaded,
++        settings: settings.copyWith(enabled: false),
++      ),
++      LightingState(
++        status: LightingStatus.error,
++        settings: settings.copyWith(enabled: false),
++        error: LightingError.notAllowed,
++      ),
++      const LightingState(status: LightingStatus.loaded, settings: settings),
++    ],
++  );
++}
+diff --git a/test/features/lighting/data/lighting_test.dart b/test/features/lighting/data/lighting_test.dart
+new file mode 100644
+index 0000000..5f83eb9
+--- /dev/null
++++ b/test/features/lighting/data/lighting_test.dart
+@@ -0,0 +1,137 @@
++import 'dart:async';
++
++import 'package:dbus/dbus.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:mechanix_settings/core/exceptions/lighting_exceptions.dart';
++import 'package:mechanix_settings/features/lighting/data/models/lighting.dart';
++import 'package:mechanix_settings/features/lighting/data/repositories/lighting_repository_impl.dart';
++import 'package:mechanix_settings/features/lighting/data/services/lighting_service.dart';
++import 'package:mocktail/mocktail.dart';
++
++class MockLightingService extends Mock implements LightingService {}
++
++DBusStruct zone(String id, String label, int color, int brightness) =>
++    DBusStruct([
++      DBusString(id),
++      DBusString(label),
++      DBusUint32(color),
++      DBusByte(brightness),
++    ]);
++
++Map<String, DBusValue> rp6Properties({bool available = true}) => {
++  'Available': DBusBoolean(available),
++  'Device': const DBusString('Retroid Pocket 6'),
++  'Enabled': const DBusBoolean(true),
++  'Linked': const DBusBoolean(false),
++  'FollowDisplay': const DBusBoolean(true),
++  'Zones': DBusArray(DBusSignature('(ssuy)'), [
++    zone('left', 'Left stick', 0xFF0000, 180),
++    zone('right', 'Right stick', 0x0000FF, 20),
++  ]),
++};
++
++void main() {
++  group('LightingSettings.fromProperties', () {
++    test('reads the service properties', () {
++      final s = LightingSettings.fromProperties(rp6Properties());
++      expect(s.available, isTrue);
++      expect(s.enabled, isTrue);
++      expect(s.linked, isFalse);
++      expect(s.followDisplay, isTrue);
++      expect(s.zones, const [
++        LightingZone(
++          id: 'left',
++          label: 'Left stick',
++          color: 0xFF0000,
++          brightness: 180,
++        ),
++        LightingZone(
++          id: 'right',
++          label: 'Right stick',
++          color: 0x0000FF,
++          brightness: 20,
++        ),
++      ]);
++    });
++
++    test('no zones or no hardware means unavailable', () {
++      expect(LightingSettings.fromProperties(const {}).available, isFalse);
++      expect(
++        LightingSettings.fromProperties(
++          rp6Properties(available: false),
++        ).available,
++        isFalse,
++      );
++    });
++
++    test('a linked zone change reaches every zone', () {
++      final unlinked = LightingSettings.fromProperties(rp6Properties());
++      final linked = unlinked.copyWith(linked: true);
++      expect(
++        unlinked.withZone('left', brightness: 5).zones.map((z) => z.brightness),
++        [5, 20],
++      );
++      expect(
++        linked.withZone('left', color: 0x00FF00).zones.map((z) => z.color),
++        [0x00FF00, 0x00FF00],
++      );
++    });
++  });
++
++  group('LightingRepositoryImpl', () {
++    late MockLightingService service;
++    late LightingRepositoryImpl repository;
++
++    setUp(() {
++      service = MockLightingService();
++      repository = LightingRepositoryImpl(service: service);
++    });
++
++    test(
++      'a burst of zone changes sends the first and then only the latest',
++      () async {
++        final sent = <int>[];
++        final gate = Completer<void>();
++        when(() => service.setZone(any(), any(), any())).thenAnswer((
++          inv,
++        ) async {
++          sent.add(inv.positionalArguments[2] as int);
++          if (sent.length == 1) await gate.future;
++        });
++
++        final calls = [
++          for (var b = 1; b <= 5; b++) repository.setZone('left', 0xFFFFFF, b),
++        ];
++        gate.complete();
++        await Future.wait(calls);
++
++        expect(sent, [1, 5]);
++      },
++    );
++
++    test('access denied is reported as not allowed', () async {
++      when(() => service.setEnabled(any())).thenThrow(
++        DBusMethodResponseException(
++          DBusMethodErrorResponse('org.freedesktop.DBus.Error.AccessDenied'),
++        ),
++      );
++      expect(
++        () => repository.setEnabled(true),
++        throwsA(isA<LightingNotAllowedException>()),
++      );
++    });
++
++    test('other failures are update failures', () async {
++      when(() => service.setLinked(any())).thenThrow(StateError('bus gone'));
++      expect(
++        () => repository.setLinked(true),
++        throwsA(isA<LightingUpdateException>()),
++      );
++    });
++
++    test('a missing bus means no lights', () async {
++      when(() => service.isPresent()).thenThrow(StateError('no system bus'));
++      expect(await repository.isAvailable(), isFalse);
++    });
++  });
++}

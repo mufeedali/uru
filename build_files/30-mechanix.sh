@@ -31,7 +31,6 @@ fi
 mechanix_apps=(
     mechanix-flutter-engine
     mechanix-flutter-engine-data
-    mechanix-settings
     mechanix-files
     mechanix-terminal
     mechanix-calculator
@@ -53,6 +52,9 @@ dnf5 -y install --setopt=install_weak_deps=False \
     --setopt="mecha-apps.includepkgs=${includepkgs}" \
     "${mechanix_apps[@]}"
 rm -f /tmp/mecha-signing-key.asc
+
+# Uru's own mechanix-settings build (packages/mechanix-settings); needs the engine above.
+dnf5 -y install --setopt=install_weak_deps=False /packages/mechanix-settings/*.rpm
 
 # ---------------------------------------------------------------------------
 # 3. Verify ELF dynamic linkage (nfpm RPMs do not auto-generate library Requires)
