@@ -30,6 +30,8 @@ base_pkgs=(
 
     # Radio
     bluez
+    # Sending files over Bluetooth from mechanix-settings
+    bluez-obexd
     NetworkManager
     NetworkManager-wifi
     wpa_supplicant
