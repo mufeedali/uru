@@ -213,3 +213,12 @@ RUN bash /build/packages/iio-sensor-proxy/build.sh
 
 FROM scratch AS iio-sensor-proxy
 COPY --from=iio-sensor-proxy-build /work/out/ /
+
+# inputplumber (Armada's recipe at the Armada pin, with uru/patches added)
+FROM ${BASE_IMAGE} AS inputplumber-build
+COPY lib /build/packages/lib
+COPY inputplumber /build/packages/inputplumber
+RUN bash /build/packages/inputplumber/build.sh
+
+FROM scratch AS inputplumber
+COPY --from=inputplumber-build /work/out/ /rpms/

@@ -11,7 +11,7 @@ Status: 2026-12-24 against Armada `ace4239ce689e4dc24eea1dca7f45684eb9e9702` (`A
 
 ## Armada package stages
 
-All 29 stages resolved by `scripts/resolve-armada-refs.sh` are `ARMADA-TEMP`; `kernel`, `steamos-manager` and `libssc` are Uru stages built from Armada's recipes at the pin.
+All 28 stages resolved by `scripts/resolve-armada-refs.sh` are `ARMADA-TEMP`; `kernel`, `steamos-manager`, `libssc` and `inputplumber` are Uru stages built from Armada's recipes at the pin.
 
 | Stage | RP6 role | Next owner / exit |
 |---|---|---|
@@ -23,7 +23,7 @@ All 29 stages resolved by `scripts/resolve-armada-refs.sh` are `ARMADA-TEMP`; `k
 | `gamescope` | Patched Wayland compositor | `UPSTREAM-BUILD`: RP6/HDR patch queue |
 | `gamescope-session`, `gamescope-session-steam` | Game Mode session files | `UPSTREAM-BUILD` |
 | `protontricks` | Prefix helper | `UPSTREAM-BUILD` or `DROP` |
-| `inputplumber` | Controller daemon | `UPSTREAM-BUILD`; RP6 data `OWN` |
+| `inputplumber` | Controller daemon | Uru stage (`packages/inputplumber`): Armada's recipe + motion sources paused while unused |
 | `libssc` | Sensor core client library | Uru stage (`packages/libssc`): Armada's recipe + NO_WAKEUP delivery |
 | `hexagonrpc`, `fastrpc` | Sensor/cDSP stack | `UPSTREAM-BUILD`; RP6 data `OWN` |
 | (Fedora) `iio-sensor-proxy` | Sensor D-Bus service | Uru stage (`packages/iio-sensor-proxy`): Fedora's spec at 3.9 with SSC support, so the accelerometer reaches rotation |

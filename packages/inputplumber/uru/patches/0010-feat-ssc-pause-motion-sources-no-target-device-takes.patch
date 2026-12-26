@@ -1,0 +1,152 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mufeed Ali <me@mufeed.dev>
+Date: Sat, 26 Dec 2026 13:47:59 +0530
+Subject: [PATCH] feat(ssc): pause motion sources no target device takes
+
+An open SSC sensor keeps the sensor DSP sampling and InputPlumber busy (on the Retroid Pocket 6
+about 10% of a core and ~700 interrupts a second, ~20-55 mA) even when every target device is a
+gamepad without motion sensors, as an Xbox target is. Pause the source devices' motion (their
+suspend hooks; only the SSC IMU has real ones) while no target device has a gyroscope or
+accelerometer capability, and resume when one does. A system wake leaves paused sources paused.
+---
+ Cargo.lock                            | 11 +++++++
+ src/input/composite_device/mod.rs     | 41 ++++++++++++++++++++++++++-
+ src/input/composite_device/targets.rs |  8 ++++++
+ 3 files changed, 59 insertions(+), 1 deletion(-)
+
+diff --git a/Cargo.lock b/Cargo.lock
+index 2ae9aa0..a48bf33 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1047,6 +1047,7 @@ dependencies = [
+  "glob-match",
+  "hidapi",
+  "inotify",
++ "libloading",
+  "log",
+  "mio",
+  "nix 0.30.1",
+@@ -1213,6 +1214,16 @@ version = "0.2.178"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "37c93d8daa9d8a012fd8ab92f088405fb202ea0b6ab73ee2482ae66af4f42091"
+ 
++[[package]]
++name = "libloading"
++version = "0.9.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "a1832accd5a4ca2795ace4d05d15c4039be15b62d3b950eff99746a990e3cc10"
++dependencies = [
++ "cfg-if",
++ "windows-link",
++]
++
+ [[package]]
+ name = "libudev"
+ version = "0.3.0"
+diff --git a/src/input/composite_device/mod.rs b/src/input/composite_device/mod.rs
+index cee6d85..b6b087d 100644
+--- a/src/input/composite_device/mod.rs
++++ b/src/input/composite_device/mod.rs
+@@ -79,6 +79,10 @@ const MIN_EVENT_TIME: Duration = Duration::from_millis(16);
+ pub struct CompositeDevice {
+     /// DBus interface(s) for this device
+     dbus: DBusInterfaceManager,
++    /// Whether the source devices that produce motion (the SSC IMU) are running. They are paused
++    /// while no target device takes gyro or accelerometer input: an open SSC sensor keeps the
++    /// sensor DSP sampling and the CPU busy for nothing.
++    motion_sources_active: bool,
+     /// Configuration for the CompositeDevice
+     config: CompositeDeviceConfig,
+     /// Name of the [CompositeDeviceConfig] loaded for the device
+@@ -219,6 +223,7 @@ impl CompositeDevice {
+             source_devices_used: Vec::new(),
+             targets: CompositeDeviceTargets::new(conn, dbus_path, tx.into(), manager),
+             ff_enabled: true,
++            motion_sources_active: true,
+             ff_effect_ids: (0..64).collect(),
+             ff_effect_id_source_map: HashMap::new(),
+             intercept_activation_caps: vec![Capability::Gamepad(Gamepad::Button(
+@@ -418,6 +423,7 @@ impl CompositeDevice {
+                         if let Err(e) = self.targets.attach_devices(targets).await {
+                             log::error!("Failed to attach target devices: {e:?}");
+                         }
++                        self.sync_motion_sources();
+                         if let Some(target_types) = self.targets.take_pending_set_devices() {
+                             self.set_target_devices(target_types).await;
+                         }
+@@ -503,6 +509,7 @@ impl CompositeDevice {
+                             "Updating target capabilities for '{dbus_path}': {capabilities:?}"
+                         );
+                         self.targets.update_capabilities(dbus_path, capabilities);
++                        self.sync_motion_sources();
+                     }
+                     CompositeCommand::WriteEvent(event) => {
+                         if let Err(e) = self.write_event(event).await {
+@@ -693,6 +700,31 @@ impl CompositeDevice {
+         if let Err(e) = self.targets.set_devices(target_types, &persistent_id).await {
+             log::error!("Failed to set target devices: {e}");
+         }
++        self.sync_motion_sources();
++    }
++
++    /// Pauses the motion sources while no target device takes gyro or accelerometer input, and
++    /// resumes them once one does. Only sources with real suspend hooks (the SSC IMU) react.
++    fn sync_motion_sources(&mut self) {
++        let wanted = self.targets.wants_motion();
++        if wanted == self.motion_sources_active {
++            return;
++        }
++        self.motion_sources_active = wanted;
++        log::info!(
++            "{} motion sources: target devices {} gyro or accelerometer input",
++            if wanted { "Resuming" } else { "Pausing" },
++            if wanted { "take" } else { "take no" },
++        );
++        let source_devices = self.source_devices.clone();
++        tokio::task::spawn(async move {
++            for (source_id, client) in source_devices.iter() {
++                let result = if wanted { client.resume().await } else { client.suspend().await };
++                if let Err(e) = result {
++                    log::warn!("Failed to update motion source {source_id}: {e:?}");
++                }
++            }
++        });
+     }
+ 
+     async fn reset_force_feedback_effects(&mut self) {
+@@ -2256,8 +2288,15 @@ impl CompositeDevice {
+         });
+     }
+ 
+-    /// Undoes [CompositeDevice::suspend_source_devices] after the system wakes.
++    /// Undoes [CompositeDevice::suspend_source_devices] after the system wakes. Motion sources
++    /// paused for want of a target that takes their input stay paused.
+     async fn resume_source_devices(&self, sender: mpsc::Sender<()>) {
++        if !self.motion_sources_active {
++            if let Err(e) = sender.send(()).await {
++                log::error!("Failed to send resume source devices response: {e:?}");
++            }
++            return;
++        }
+         let source_devices = self.source_devices.clone();
+         tokio::task::spawn(async move {
+             let replies = source_devices.values().map(|client| client.resume());
+diff --git a/src/input/composite_device/targets.rs b/src/input/composite_device/targets.rs
+index 5ffa46e..1041db9 100644
+--- a/src/input/composite_device/targets.rs
++++ b/src/input/composite_device/targets.rs
+@@ -516,6 +516,14 @@ impl CompositeDeviceTargets {
+         });
+     }
+ 
++    /// Whether any target device takes gyro or accelerometer input.
++    pub fn wants_motion(&self) -> bool {
++        self.target_devices_by_capability.iter().any(|(cap, devices)| {
++            !devices.is_empty()
++                && matches!(cap, Capability::Gyroscope(_) | Capability::Accelerometer(_))
++        })
++    }
++
+     /// Update the target capabilities of the given target device
+     pub fn update_capabilities(&mut self, dbus_path: String, capabilities: HashSet<Capability>) {
+         // Track the target device by capabilities it has
