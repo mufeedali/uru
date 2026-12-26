@@ -44,7 +44,8 @@ flutter-elinux pub get --enforce-lockfile
 flutter-elinux test --no-pub test/features/lighting test/features/display/blocs \
     test/features/display/presentation test/core/utils/helper_test.dart \
     test/features/battery/presentation \
-    test/features/bluetooth/presentation/screens/about_device_screen_test.dart
+    test/features/bluetooth/presentation/screens/about_device_screen_test.dart \
+    test/features/lock_screen/blocs test/features/lock_screen/presentation
 flutter-elinux build elinux --release
 
 bundle=

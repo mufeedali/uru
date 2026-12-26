@@ -1,0 +1,1705 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mufeed Ali <me@mufeed.dev>
+Date: Sat, 26 Dec 2026 15:44:27 +0530
+Subject: [PATCH 8/8] feat(lock-screen): set, change and remove the PIN
+
+A Lock screen page on mechanix-launcher's mxpind (org.mechanix.Pin1): the PIN's state, setting or
+changing it (entered twice, 4 or 6 digits, sent to mxpind through a pipe) and removing it. mxpind
+has polkit ask for the user's password before either. With a PIN set, the lock screen's own
+pin_auto_submit setting, through the generated LockscreenSettings client, which the manifest now
+grants.
+---
+ lib/app_blocs.dart                            |   8 +
+ lib/app_repositories.dart                     |   5 +
+ lib/core/constants/app_routes.dart            |   1 +
+ .../exceptions/lock_screen_exceptions.dart    |  38 +++++
+ .../lock_screen/blocs/lock_screen_bloc.dart   | 110 +++++++++++++
+ .../lock_screen/blocs/lock_screen_event.dart  |  34 ++++
+ .../lock_screen/blocs/lock_screen_state.dart  |  49 ++++++
+ .../lock_screen/data/models/pin_status.dart   |  32 ++++
+ .../repositories/lock_screen_repository.dart  |  22 +++
+ .../lock_screen_repository_impl.dart          | 116 +++++++++++++
+ .../data/services/pin_service.dart            |  95 +++++++++++
+ .../screens/lock_screen_screen.dart           | 153 ++++++++++++++++++
+ .../presentation/widgets/pin_entry_sheet.dart | 128 +++++++++++++++
+ .../screens/settings_menu_screen.dart         |  13 ++
+ lib/generated/lockscreen.dart                 |  98 +++++++++++
+ lib/l10n/app_en.arb                           |  24 +++
+ lib/l10n/app_localizations.dart               | 114 +++++++++++++
+ lib/l10n/app_localizations_en.dart            |  63 ++++++++
+ lib/main.dart                                 |   2 +
+ packaging/mxconfig/org.mechanix.settings.toml |   5 +
+ schema/org.mechanix.lockscreen.toml           |   9 ++
+ .../blocs/lock_screen_bloc_test.dart          | 132 +++++++++++++++
+ .../lock_screen_repository_impl_test.dart     |  93 +++++++++++
+ .../presentation/lock_screen_screen_test.dart | 103 ++++++++++++
+ 24 files changed, 1447 insertions(+)
+ create mode 100644 lib/core/exceptions/lock_screen_exceptions.dart
+ create mode 100644 lib/features/lock_screen/blocs/lock_screen_bloc.dart
+ create mode 100644 lib/features/lock_screen/blocs/lock_screen_event.dart
+ create mode 100644 lib/features/lock_screen/blocs/lock_screen_state.dart
+ create mode 100644 lib/features/lock_screen/data/models/pin_status.dart
+ create mode 100644 lib/features/lock_screen/data/repositories/lock_screen_repository.dart
+ create mode 100644 lib/features/lock_screen/data/repositories/lock_screen_repository_impl.dart
+ create mode 100644 lib/features/lock_screen/data/services/pin_service.dart
+ create mode 100644 lib/features/lock_screen/presentation/screens/lock_screen_screen.dart
+ create mode 100644 lib/features/lock_screen/presentation/widgets/pin_entry_sheet.dart
+ create mode 100644 lib/generated/lockscreen.dart
+ create mode 100644 schema/org.mechanix.lockscreen.toml
+ create mode 100644 test/features/lock_screen/blocs/lock_screen_bloc_test.dart
+ create mode 100644 test/features/lock_screen/data/lock_screen_repository_impl_test.dart
+ create mode 100644 test/features/lock_screen/presentation/lock_screen_screen_test.dart
+
+diff --git a/lib/app_blocs.dart b/lib/app_blocs.dart
+index 99e7c25..b9322ba 100644
+--- a/lib/app_blocs.dart
++++ b/lib/app_blocs.dart
+@@ -20,6 +20,9 @@ import 'package:mechanix_settings/features/language/data/repositories/language_r
+ import 'package:mechanix_settings/features/lighting/blocs/lighting_bloc.dart';
+ import 'package:mechanix_settings/features/lighting/blocs/lighting_event.dart';
+ import 'package:mechanix_settings/features/lighting/data/repositories/lighting_repository.dart';
++import 'package:mechanix_settings/features/lock_screen/blocs/lock_screen_bloc.dart';
++import 'package:mechanix_settings/features/lock_screen/blocs/lock_screen_event.dart';
++import 'package:mechanix_settings/features/lock_screen/data/repositories/lock_screen_repository.dart';
+ import 'package:mechanix_settings/features/sound/blocs/sound_bloc.dart';
+ import 'package:mechanix_settings/features/sound/blocs/sound_event.dart';
+ import 'package:mechanix_settings/features/sound/data/repositories/sound_repository.dart';
+@@ -89,6 +92,11 @@ class AppBlocs extends StatelessWidget {
+               LightingBloc(context.read<LightingRepository>())
+                 ..add(const LightingStarted()),
+         ),
++        BlocProvider<LockScreenBloc>(
++          create: (context) =>
++              LockScreenBloc(context.read<LockScreenRepository>())
++                ..add(const LockScreenStarted()),
++        ),
+       ],
+       child: child,
+     );
+diff --git a/lib/app_repositories.dart b/lib/app_repositories.dart
+index 9b47e65..cbacf8d 100644
+--- a/lib/app_repositories.dart
++++ b/lib/app_repositories.dart
+@@ -13,6 +13,8 @@ import 'package:mechanix_settings/features/display/data/repositories/display_rep
+ import 'package:mechanix_settings/features/language/data/repositories/language_repository.dart';
+ import 'package:mechanix_settings/features/lighting/data/repositories/lighting_repository.dart';
+ import 'package:mechanix_settings/features/lighting/data/repositories/lighting_repository_impl.dart';
++import 'package:mechanix_settings/features/lock_screen/data/repositories/lock_screen_repository.dart';
++import 'package:mechanix_settings/features/lock_screen/data/repositories/lock_screen_repository_impl.dart';
+ import 'package:mechanix_settings/features/language/data/repositories/language_repository_impl.dart';
+ import 'package:mechanix_settings/features/sound/data/repositories/sound_repository.dart';
+ import 'package:mechanix_settings/features/sound/data/repositories/sound_repository_impl.dart';
+@@ -56,6 +58,9 @@ class AppRepositories extends StatelessWidget {
+         RepositoryProvider<LightingRepository>(
+           create: (_) => LightingRepositoryImpl(),
+         ),
++        RepositoryProvider<LockScreenRepository>(
++          create: (_) => LockScreenRepositoryImpl(),
++        ),
+       ],
+       child: child,
+     );
+diff --git a/lib/core/constants/app_routes.dart b/lib/core/constants/app_routes.dart
+index 7f1de88..88e3f8e 100644
+--- a/lib/core/constants/app_routes.dart
++++ b/lib/core/constants/app_routes.dart
+@@ -6,5 +6,6 @@ class AppRoutes {
+   static const sound = '/sound';
+   static const language = '/language';
+   static const lighting = '/lighting';
++  static const lockScreen = '/lock-screen';
+ }
+ 
+diff --git a/lib/core/exceptions/lock_screen_exceptions.dart b/lib/core/exceptions/lock_screen_exceptions.dart
+new file mode 100644
+index 0000000..8d15a6c
+--- /dev/null
++++ b/lib/core/exceptions/lock_screen_exceptions.dart
+@@ -0,0 +1,38 @@
++/// Why a lock screen PIN change failed.
++sealed class LockScreenException implements Exception {
++  final String message;
++
++  const LockScreenException(this.message);
++
++  @override
++  String toString() => message;
++}
++
++/// mxpind isn't there to ask (`org.mechanix.Pin1`).
++class PinUnavailableException extends LockScreenException {
++  const PinUnavailableException([
++    super.message = 'The lock screen PIN service is not available.',
++  ]);
++}
++
++/// The user didn't confirm with their password (polkit refused or was dismissed).
++class PinNotAuthorizedException extends LockScreenException {
++  const PinNotAuthorizedException([
++    super.message = 'Not authorized to change the PIN.',
++  ]);
++}
++
++/// The PIN isn't 4 or 6 digits.
++class InvalidPinException extends LockScreenException {
++  const InvalidPinException([super.message = 'A PIN is 4 or 6 digits.']);
++}
++
++class PinChangeException extends LockScreenException {
++  const PinChangeException([super.message = 'Failed to change the PIN.']);
++}
++
++class LockScreenSettingException extends LockScreenException {
++  const LockScreenSettingException([
++    super.message = 'Failed to update the lock screen setting.',
++  ]);
++}
+diff --git a/lib/features/lock_screen/blocs/lock_screen_bloc.dart b/lib/features/lock_screen/blocs/lock_screen_bloc.dart
+new file mode 100644
+index 0000000..728ccd6
+--- /dev/null
++++ b/lib/features/lock_screen/blocs/lock_screen_bloc.dart
+@@ -0,0 +1,110 @@
++import 'package:flutter_bloc/flutter_bloc.dart';
++import 'package:mechanix_settings/core/exceptions/lock_screen_exceptions.dart';
++import 'package:mechanix_settings/core/utils/app_logger.dart';
++import 'package:mechanix_settings/features/lock_screen/data/repositories/lock_screen_repository.dart';
++import 'lock_screen_event.dart';
++import 'lock_screen_state.dart';
++
++class LockScreenBloc extends Bloc<LockScreenEvent, LockScreenState> {
++  final LockScreenRepository _repository;
++
++  LockScreenBloc(this._repository) : super(const LockScreenState()) {
++    on<LockScreenStarted>(_onStarted);
++    on<PinSetRequested>(_onSet);
++    on<PinRemoveRequested>(_onRemove);
++    on<AutoSubmitToggled>(_onAutoSubmit);
++  }
++
++  Future<void> _onStarted(
++    LockScreenStarted event,
++    Emitter<LockScreenState> emit,
++  ) async {
++    try {
++      final pin = await _repository.getPinStatus();
++      final autoSubmit = await _repository.getAutoSubmit();
++      emit(
++        state.copyWith(
++          status: LockScreenStatus.ready,
++          pin: pin,
++          autoSubmit: autoSubmit,
++        ),
++      );
++    } on LockScreenException catch (e) {
++      AppLogger.e("LockScreenBloc: no PIN service: $e");
++      emit(state.copyWith(status: LockScreenStatus.unavailable));
++      return;
++    }
++    await Future.wait([
++      emit.onEach<void>(
++        _repository.pinChanges(),
++        onData: (_) async {
++          try {
++            // Await before reading state, which may change meanwhile.
++            final pin = await _repository.getPinStatus();
++            emit(state.copyWith(pin: pin));
++          } on LockScreenException catch (e) {
++            AppLogger.e("LockScreenBloc: reloading the PIN: $e");
++          }
++        },
++        onError: (e, stack) =>
++            AppLogger.e("LockScreenBloc: PIN changes", error: e, stack: stack),
++      ),
++      emit.onEach<bool>(
++        _repository.autoSubmitChanges(),
++        onData: (value) => emit(state.copyWith(autoSubmit: value)),
++        onError: (e, stack) => AppLogger.e(
++          "LockScreenBloc: lock screen settings",
++          error: e,
++          stack: stack,
++        ),
++      ),
++    ]);
++  }
++
++  Future<void> _change(
++    Emitter<LockScreenState> emit,
++    Future<void> Function() action,
++  ) async {
++    emit(state.copyWith(busy: true));
++    try {
++      await action();
++      final pin = await _repository.getPinStatus();
++      emit(state.copyWith(busy: false, pin: pin));
++    } on LockScreenException catch (e) {
++      emit(state.copyWith(busy: false, error: _errorFor(e)));
++    }
++  }
++
++  static LockScreenError _errorFor(LockScreenException e) => switch (e) {
++    PinNotAuthorizedException() => LockScreenError.notAuthorized,
++    InvalidPinException() => LockScreenError.invalidPin,
++    LockScreenSettingException() => LockScreenError.settingFailed,
++    _ => LockScreenError.pinChangeFailed,
++  };
++
++  Future<void> _onSet(PinSetRequested event, Emitter<LockScreenState> emit) =>
++      _change(emit, () => _repository.setPin(event.pin));
++
++  Future<void> _onRemove(
++    PinRemoveRequested event,
++    Emitter<LockScreenState> emit,
++  ) => _change(emit, _repository.removePin);
++
++  Future<void> _onAutoSubmit(
++    AutoSubmitToggled event,
++    Emitter<LockScreenState> emit,
++  ) async {
++    final previous = state.autoSubmit;
++    emit(state.copyWith(autoSubmit: event.enabled));
++    try {
++      await _repository.setAutoSubmit(event.enabled);
++    } on LockScreenException {
++      emit(
++        state.copyWith(
++          autoSubmit: previous,
++          error: LockScreenError.settingFailed,
++        ),
++      );
++    }
++  }
++}
+diff --git a/lib/features/lock_screen/blocs/lock_screen_event.dart b/lib/features/lock_screen/blocs/lock_screen_event.dart
+new file mode 100644
+index 0000000..acfe98c
+--- /dev/null
++++ b/lib/features/lock_screen/blocs/lock_screen_event.dart
+@@ -0,0 +1,34 @@
++import 'package:equatable/equatable.dart';
++
++sealed class LockScreenEvent extends Equatable {
++  const LockScreenEvent();
++
++  @override
++  List<Object?> get props => [];
++}
++
++/// Load the PIN and settings, then follow changes made elsewhere.
++class LockScreenStarted extends LockScreenEvent {
++  const LockScreenStarted();
++}
++
++/// Set or change the PIN to [pin].
++class PinSetRequested extends LockScreenEvent {
++  final String pin;
++  const PinSetRequested(this.pin);
++
++  @override
++  List<Object?> get props => [pin];
++}
++
++class PinRemoveRequested extends LockScreenEvent {
++  const PinRemoveRequested();
++}
++
++class AutoSubmitToggled extends LockScreenEvent {
++  final bool enabled;
++  const AutoSubmitToggled(this.enabled);
++
++  @override
++  List<Object?> get props => [enabled];
++}
+diff --git a/lib/features/lock_screen/blocs/lock_screen_state.dart b/lib/features/lock_screen/blocs/lock_screen_state.dart
+new file mode 100644
+index 0000000..7fb869d
+--- /dev/null
++++ b/lib/features/lock_screen/blocs/lock_screen_state.dart
+@@ -0,0 +1,49 @@
++import 'package:equatable/equatable.dart';
++import 'package:mechanix_settings/features/lock_screen/data/models/pin_status.dart';
++
++enum LockScreenStatus { loading, ready, unavailable }
++
++enum LockScreenError {
++  /// The password prompt was dismissed or refused.
++  notAuthorized,
++  invalidPin,
++  pinChangeFailed,
++  settingFailed,
++}
++
++class LockScreenState extends Equatable {
++  final LockScreenStatus status;
++  final PinStatus pin;
++  final bool autoSubmit;
++
++  /// A PIN change is waiting on the password prompt or mxpin.
++  final bool busy;
++
++  /// The last action's failure, shown once.
++  final LockScreenError? error;
++
++  const LockScreenState({
++    this.status = LockScreenStatus.loading,
++    this.pin = PinStatus.none,
++    this.autoSubmit = false,
++    this.busy = false,
++    this.error,
++  });
++
++  LockScreenState copyWith({
++    LockScreenStatus? status,
++    PinStatus? pin,
++    bool? autoSubmit,
++    bool? busy,
++    LockScreenError? error,
++  }) => LockScreenState(
++    status: status ?? this.status,
++    pin: pin ?? this.pin,
++    autoSubmit: autoSubmit ?? this.autoSubmit,
++    busy: busy ?? this.busy,
++    error: error,
++  );
++
++  @override
++  List<Object?> get props => [status, pin, autoSubmit, busy, error];
++}
+diff --git a/lib/features/lock_screen/data/models/pin_status.dart b/lib/features/lock_screen/data/models/pin_status.dart
+new file mode 100644
+index 0000000..6f0e19b
+--- /dev/null
++++ b/lib/features/lock_screen/data/models/pin_status.dart
+@@ -0,0 +1,32 @@
++import 'package:equatable/equatable.dart';
++
++/// The user's lock screen PIN, as mxpind's `Status` reports it.
++class PinStatus extends Equatable {
++  /// The PIN's length; 0 when none is set.
++  final int digits;
++
++  /// Wrong tries left before one starts a wait.
++  final int attemptsLeft;
++
++  /// What is left of a running wait.
++  final Duration wait;
++
++  const PinStatus({
++    required this.digits,
++    this.attemptsLeft = 3,
++    this.wait = Duration.zero,
++  });
++
++  static const none = PinStatus(digits: 0);
++
++  bool get isSet => digits != 0;
++
++  /// The lengths mxpin takes.
++  static const lengths = [4, 6];
++
++  static bool isValid(String pin) =>
++      lengths.contains(pin.length) && RegExp(r'^[0-9]+$').hasMatch(pin);
++
++  @override
++  List<Object?> get props => [digits, attemptsLeft, wait];
++}
+diff --git a/lib/features/lock_screen/data/repositories/lock_screen_repository.dart b/lib/features/lock_screen/data/repositories/lock_screen_repository.dart
+new file mode 100644
+index 0000000..c3266ca
+--- /dev/null
++++ b/lib/features/lock_screen/data/repositories/lock_screen_repository.dart
+@@ -0,0 +1,22 @@
++import 'package:mechanix_settings/features/lock_screen/data/models/pin_status.dart';
++
++abstract class LockScreenRepository {
++  /// The user's PIN; throws a LockScreenException when it can't be asked.
++  Future<PinStatus> getPinStatus();
++
++  /// Sets (or changes) the PIN, after polkit asks for the user's password.
++  Future<void> setPin(String pin);
++
++  /// Removes the PIN, so the lock screen asks for the password.
++  Future<void> removePin();
++
++  /// Fires when a PIN is set or removed, here or elsewhere.
++  Stream<void> pinChanges();
++
++  /// Whether the lock screen checks the PIN once its last digit is typed.
++  Future<bool> getAutoSubmit();
++  Future<void> setAutoSubmit(bool enabled);
++  Stream<bool> autoSubmitChanges();
++
++  Future<void> close();
++}
+diff --git a/lib/features/lock_screen/data/repositories/lock_screen_repository_impl.dart b/lib/features/lock_screen/data/repositories/lock_screen_repository_impl.dart
+new file mode 100644
+index 0000000..8c6fb0c
+--- /dev/null
++++ b/lib/features/lock_screen/data/repositories/lock_screen_repository_impl.dart
+@@ -0,0 +1,116 @@
++import 'dart:async';
++
++import 'package:mechanix_settings/core/exceptions/lock_screen_exceptions.dart';
++import 'package:mechanix_settings/core/utils/app_logger.dart';
++import 'package:mechanix_settings/core/constants/app_id.dart';
++import 'package:mechanix_settings/features/lock_screen/data/models/pin_status.dart';
++import 'package:mechanix_settings/features/lock_screen/data/services/pin_service.dart';
++import 'package:mechanix_settings/generated/lockscreen.dart';
++import 'package:mxconfig_dart/mxconfig.dart';
++import 'lock_screen_repository.dart';
++
++/// The PIN through mxpind (`org.mechanix.Pin1`); the lock screen's own
++/// settings (`org.mechanix.lockscreen`, granted by this app's manifest).
++class LockScreenRepositoryImpl implements LockScreenRepository {
++  final PinService _pin;
++  final Future<LockscreenSettings> Function() _openSettings;
++  Future<LockscreenSettings>? _opening;
++
++  LockScreenRepositoryImpl({
++    PinService? pin,
++    Future<LockscreenSettings> Function()? openSettings,
++  }) : _pin = pin ?? PinService(),
++       _openSettings = openSettings ?? _openLockscreenSettings;
++
++  static Future<LockscreenSettings> _openLockscreenSettings() {
++    // Another app's namespace: reached under this app's manifest.
++    Settings.appId ??= settingsAppId;
++    return LockscreenSettings.open();
++  }
++
++  Future<LockscreenSettings> _settings() async {
++    final opening = _opening ??= _openSettings();
++    try {
++      return await opening;
++    } catch (_) {
++      if (identical(_opening, opening)) _opening = null;
++      rethrow;
++    }
++  }
++
++  @override
++  Future<PinStatus> getPinStatus() async {
++    try {
++      return await _pin.status();
++    } on LockScreenException {
++      rethrow;
++    } catch (e, stack) {
++      AppLogger.e("Failed to get the PIN status", error: e, stack: stack);
++      throw const PinUnavailableException();
++    }
++  }
++
++  @override
++  Future<void> setPin(String pin) async {
++    if (!PinStatus.isValid(pin)) throw const InvalidPinException();
++    try {
++      await _pin.set(pin);
++    } on LockScreenException {
++      rethrow;
++    } catch (e, stack) {
++      AppLogger.e("Failed to set the PIN", error: e, stack: stack);
++      throw const PinChangeException();
++    }
++  }
++
++  @override
++  Future<void> removePin() async {
++    try {
++      await _pin.unset();
++    } on LockScreenException {
++      rethrow;
++    } catch (e, stack) {
++      AppLogger.e("Failed to remove the PIN", error: e, stack: stack);
++      throw const PinChangeException();
++    }
++  }
++
++  @override
++  Stream<void> pinChanges() => _pin.changes();
++
++  @override
++  Future<bool> getAutoSubmit() async {
++    try {
++      return (await _settings()).pinAutoSubmit;
++    } catch (e, stack) {
++      AppLogger.e("Failed to read pin_auto_submit", error: e, stack: stack);
++      return false;
++    }
++  }
++
++  @override
++  Future<void> setAutoSubmit(bool enabled) async {
++    try {
++      (await _settings()).setPinAutoSubmit(enabled);
++    } catch (e, stack) {
++      AppLogger.e("Failed to write pin_auto_submit", error: e, stack: stack);
++      throw const LockScreenSettingException();
++    }
++  }
++
++  @override
++  Stream<bool> autoSubmitChanges() async* {
++    final settings = await _settings();
++    await for (final change in settings.changes()) {
++      if (change case PinAutoSubmitChange(:final value)) yield value;
++    }
++  }
++
++  @override
++  Future<void> close() async {
++    final opening = _opening;
++    _opening = null;
++    (await opening)?.settings.dispose();
++    await _pin.close();
++  }
++}
+diff --git a/lib/features/lock_screen/data/services/pin_service.dart b/lib/features/lock_screen/data/services/pin_service.dart
+new file mode 100644
+index 0000000..bbe5a55
+--- /dev/null
++++ b/lib/features/lock_screen/data/services/pin_service.dart
+@@ -0,0 +1,95 @@
++import 'dart:async';
++import 'dart:convert';
++import 'dart:io';
++
++import 'package:dbus/dbus.dart';
++import 'package:mechanix_settings/core/exceptions/lock_screen_exceptions.dart';
++import 'package:mechanix_settings/features/lock_screen/data/models/pin_status.dart';
++
++/// mxpind on the system bus (`org.mechanix.Pin1`, part of mechanix-launcher's
++/// mxpin): the caller's own lock screen PIN. Changes ask for the user's
++/// password through polkit.
++class PinService {
++  static const String busName = 'org.mechanix.Pin1';
++  static const String objectPath = '/org/mechanix/Pin1';
++  static const String interface = 'org.mechanix.Pin1';
++
++  final DBusClient? _injectedClient;
++  DBusClient? _client;
++  DBusRemoteObject? _object;
++
++  PinService({DBusClient? client}) : _injectedClient = client;
++
++  DBusRemoteObject get _remote {
++    _client ??= _injectedClient ?? DBusClient.system();
++    return _object ??= DBusRemoteObject(
++      _client!,
++      name: busName,
++      path: DBusObjectPath(objectPath),
++    );
++  }
++
++  Future<PinStatus> status() async {
++    final reply = await _call(
++      'Status',
++      const [],
++      replySignature: DBusSignature('yut'),
++    );
++    final values = reply.returnValues;
++    return PinStatus(
++      digits: values[0].asByte(),
++      attemptsLeft: values[1].asUint32(),
++      wait: Duration(milliseconds: values[2].asUint64()),
++    );
++  }
++
++  /// Sets the PIN. It goes through a pipe, never in the message itself.
++  Future<void> set(String pin) async {
++    final pipe = await Pipe.create();
++    pipe.write.add(utf8.encode(pin));
++    await pipe.write.close();
++    await _call('Set', [
++      DBusUnixFd(ResourceHandle.fromReadPipe(pipe.read)),
++    ], interactive: true);
++  }
++
++  Future<void> unset() => _call('Unset', const [], interactive: true);
++
++  /// Fires after any PIN is set or removed.
++  Stream<void> changes() => DBusRemoteObjectSignalStream(
++    object: _remote,
++    interface: interface,
++    name: 'Changed',
++  ).map((_) {});
++
++  Future<DBusMethodSuccessResponse> _call(
++    String method,
++    List<DBusValue> args, {
++    DBusSignature? replySignature,
++    bool interactive = false,
++  }) async {
++    try {
++      return await _remote.callMethod(
++        interface,
++        method,
++        args,
++        replySignature: replySignature ?? DBusSignature.empty,
++        allowInteractiveAuthorization: interactive,
++      );
++    } on DBusAccessDeniedException {
++      throw const PinNotAuthorizedException();
++    } on DBusInvalidArgsException {
++      throw const InvalidPinException();
++    } on DBusServiceUnknownException {
++      throw const PinUnavailableException();
++    } on DBusMethodResponseException catch (e) {
++      throw PinChangeException(e.errorName);
++    }
++  }
++
++  Future<void> close() async {
++    if (_injectedClient == null) await _client?.close();
++    _client = null;
++    _object = null;
++  }
++}
+diff --git a/lib/features/lock_screen/presentation/screens/lock_screen_screen.dart b/lib/features/lock_screen/presentation/screens/lock_screen_screen.dart
+new file mode 100644
+index 0000000..fa98bd5
+--- /dev/null
++++ b/lib/features/lock_screen/presentation/screens/lock_screen_screen.dart
+@@ -0,0 +1,153 @@
++import 'package:flutter/material.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
++import 'package:mechanix_settings/core/constants/icons.dart';
++import 'package:mechanix_settings/features/lock_screen/blocs/lock_screen_bloc.dart';
++import 'package:mechanix_settings/features/lock_screen/blocs/lock_screen_event.dart';
++import 'package:mechanix_settings/features/lock_screen/blocs/lock_screen_state.dart';
++import 'package:mechanix_settings/features/lock_screen/presentation/widgets/pin_entry_sheet.dart';
++import 'package:mechanix_settings/l10n/app_localizations.dart';
++import 'package:widgets/widgets.dart';
++
++class LockScreenScreen extends StatelessWidget {
++  const LockScreenScreen({super.key});
++
++  static String errorMessage(AppLocalizations l10n, LockScreenError error) =>
++      switch (error) {
++        LockScreenError.notAuthorized => l10n.lockScreenNotAuthorized,
++        LockScreenError.invalidPin => l10n.lockScreenInvalidPin,
++        LockScreenError.pinChangeFailed => l10n.lockScreenChangeFailed,
++        LockScreenError.settingFailed => l10n.lockScreenSettingFailed,
++      };
++
++  Future<void> _setPin(BuildContext context) async {
++    final bloc = context.read<LockScreenBloc>();
++    final pin = await PinEntrySheet.show(context);
++    if (pin != null) bloc.add(PinSetRequested(pin));
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    final l10n = AppLocalizations.of(context)!;
++    final theme = Theme.of(context);
++    const tilePadding = EdgeInsets.symmetric(vertical: 18, horizontal: 24);
++
++    return BlocListener<LockScreenBloc, LockScreenState>(
++      listenWhen: (a, b) => b.error != null && a.error != b.error,
++      listener: (context, state) {
++        ScaffoldMessenger.of(context).showSnackBar(
++          SnackBar(content: Text(errorMessage(l10n, state.error!))),
++        );
++      },
++      child: Scaffold(
++        backgroundColor: theme.colorScheme.surfaceContainerLowest,
++        appBar: MechanixAppBar.small(
++          primary: false,
++          leading: MechanixIconButton.standard(
++            size: IconButtonSize.small,
++            icon: ImageIcon(
++              const AssetImage(SettingIcons.back),
++              color: theme.colorScheme.onSurface,
++            ),
++            onPressed: () => Navigator.pop(context),
++          ),
++          titleSpacing: 0,
++          leadingWidth: 48,
++          title: Text(
++            l10n.lockScreen.toUpperCase(),
++            style: theme.textTheme.headlineSmall!.copyWith(
++              color: theme.colorScheme.onSurface,
++            ),
++          ),
++          backgroundColor: Colors.transparent,
++        ),
++        body: BlocBuilder<LockScreenBloc, LockScreenState>(
++          builder: (context, state) {
++            if (state.status == LockScreenStatus.loading) {
++              return const Center(child: CircularProgressIndicator());
++            }
++            if (state.status == LockScreenStatus.unavailable) {
++              return Padding(
++                padding: const EdgeInsets.all(24),
++                child: Text(
++                  l10n.lockScreenUnavailable,
++                  style: theme.textTheme.bodyLarge?.copyWith(
++                    color: theme.colorScheme.onSurfaceVariant,
++                  ),
++                ),
++              );
++            }
++            final pinSet = state.pin.isSet;
++            final bloc = context.read<LockScreenBloc>();
++            return SingleChildScrollView(
++              child: Column(
++                spacing: 8,
++                crossAxisAlignment: CrossAxisAlignment.start,
++                children: [
++                  MechanixListTile(
++                    contentPadding: tilePadding,
++                    labelText: l10n.lockScreenPin,
++                    trailingWidgets: [
++                      if (state.busy)
++                        const SizedBox.square(
++                          dimension: 20,
++                          child: CircularProgressIndicator(strokeWidth: 2),
++                        )
++                      else
++                        Text(
++                          pinSet
++                              ? l10n.lockScreenPinDigits(state.pin.digits)
++                              : l10n.lockScreenPinOff,
++                          style: theme.textTheme.titleMedium?.copyWith(
++                            color: theme.colorScheme.onSurfaceVariant,
++                          ),
++                        ),
++                    ],
++                  ),
++                  Padding(
++                    padding: const EdgeInsets.symmetric(horizontal: 24),
++                    child: Text(
++                      l10n.lockScreenPinHint,
++                      style: theme.textTheme.bodyMedium?.copyWith(
++                        color: theme.colorScheme.onSurfaceVariant,
++                      ),
++                    ),
++                  ),
++                  MechanixListTile(
++                    key: const ValueKey('set_pin_tile'),
++                    contentPadding: tilePadding,
++                    labelText: pinSet
++                        ? l10n.lockScreenChangePin
++                        : l10n.lockScreenSetPin,
++                    onTap: state.busy ? null : () => _setPin(context),
++                  ),
++                  if (pinSet) ...[
++                    MechanixListTile(
++                      key: const ValueKey('remove_pin_tile'),
++                      contentPadding: tilePadding,
++                      labelText: l10n.lockScreenRemovePin,
++                      onTap: state.busy
++                          ? null
++                          : () => bloc.add(const PinRemoveRequested()),
++                    ),
++                    MechanixListTile(
++                      contentPadding: tilePadding,
++                      labelText: l10n.lockScreenAutoSubmit,
++                      trailingWidgets: [
++                        MechanixSwitch(
++                          value: state.autoSubmit,
++                          onChanged: (v) => bloc.add(AutoSubmitToggled(v)),
++                        ),
++                      ],
++                      onTap: () =>
++                          bloc.add(AutoSubmitToggled(!state.autoSubmit)),
++                    ),
++                  ],
++                ],
++              ),
++            );
++          },
++        ),
++      ),
++    );
++  }
++}
+diff --git a/lib/features/lock_screen/presentation/widgets/pin_entry_sheet.dart b/lib/features/lock_screen/presentation/widgets/pin_entry_sheet.dart
+new file mode 100644
+index 0000000..6f4316e
+--- /dev/null
++++ b/lib/features/lock_screen/presentation/widgets/pin_entry_sheet.dart
+@@ -0,0 +1,128 @@
++import 'package:flutter/material.dart';
++import 'package:flutter/services.dart';
++import 'package:mechanix_settings/core/constants/icons.dart';
++import 'package:mechanix_settings/features/lock_screen/data/models/pin_status.dart';
++import 'package:mechanix_settings/l10n/app_localizations.dart';
++import 'package:widgets/widgets.dart';
++
++/// Asks for a new PIN twice; pops with it once both match, or with null.
++class PinEntrySheet extends StatefulWidget {
++  const PinEntrySheet({super.key});
++
++  /// Shows the sheet; the PIN entered, or null if dismissed.
++  static Future<String?> show(BuildContext context) =>
++      MechanixBottomSheet.showModal<String>(
++        context: context,
++        showDragHandle: true,
++        shape: const RoundedRectangleBorder(
++          borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
++        ),
++        builder: (_) => const PinEntrySheet(),
++      );
++
++  @override
++  State<PinEntrySheet> createState() => _PinEntrySheetState();
++}
++
++class _PinEntrySheetState extends State<PinEntrySheet> {
++  final _controller = TextEditingController();
++
++  /// The first entry, once given; then the field asks for it again.
++  String? _first;
++  bool _mismatch = false;
++
++  @override
++  void dispose() {
++    _controller.dispose();
++    super.dispose();
++  }
++
++  void _next() {
++    final pin = _controller.text;
++    if (!PinStatus.isValid(pin)) return;
++    final first = _first;
++    if (first == null) {
++      setState(() {
++        _first = pin;
++        _mismatch = false;
++        _controller.clear();
++      });
++    } else if (first == pin) {
++      Navigator.of(context).pop(pin);
++    } else {
++      setState(() {
++        _first = null;
++        _mismatch = true;
++        _controller.clear();
++      });
++    }
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    final l10n = AppLocalizations.of(context)!;
++    final theme = Theme.of(context);
++    final confirming = _first != null;
++
++    return Padding(
++      padding: const EdgeInsets.only(left: 20, right: 20, top: 8, bottom: 24),
++      child: ValueListenableBuilder<TextEditingValue>(
++        valueListenable: _controller,
++        builder: (context, value, _) {
++          final valid = PinStatus.isValid(value.text);
++          return Column(
++            mainAxisSize: MainAxisSize.min,
++            crossAxisAlignment: CrossAxisAlignment.start,
++            children: [
++              Row(
++                children: [
++                  MechanixIconButton.standard(
++                    icon: ImageIcon(
++                      const AssetImage(SettingIcons.back),
++                      color: theme.colorScheme.onSurface,
++                    ),
++                    onPressed: () => Navigator.of(context).pop(),
++                  ),
++                  const SizedBox(width: 8),
++                  Text(
++                    confirming
++                        ? l10n.lockScreenConfirmPin
++                        : l10n.lockScreenEnterPin,
++                    style: theme.textTheme.headlineSmall?.copyWith(
++                      color: theme.colorScheme.onSurface,
++                    ),
++                  ),
++                  const Spacer(),
++                  MechanixIconButton.standard(
++                    key: const ValueKey('pin_next'),
++                    icon: ImageIcon(
++                      const AssetImage(SettingIcons.check),
++                      color: valid
++                          ? theme.colorScheme.onSurface
++                          : theme.colorScheme.onSurface.withValues(alpha: 0.38),
++                    ),
++                    onPressed: valid ? _next : null,
++                  ),
++                ],
++              ),
++              const SizedBox(height: 20),
++              MechanixTextField.outlined(
++                key: ValueKey(confirming),
++                controller: _controller,
++                autofocus: true,
++                obscureText: true,
++                keyboardType: TextInputType.number,
++                maxLength: PinStatus.lengths.last,
++                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
++                hintText: l10n.lockScreenPinLengthHint,
++                errorText: _mismatch ? l10n.lockScreenPinMismatch : null,
++                textInputAction: TextInputAction.done,
++                onSubmitted: (_) => valid ? _next() : null,
++              ),
++            ],
++          );
++        },
++      ),
++    );
++  }
++}
+diff --git a/lib/features/settings_menu/presentation/screens/settings_menu_screen.dart b/lib/features/settings_menu/presentation/screens/settings_menu_screen.dart
+index 23fa194..eac2075 100644
+--- a/lib/features/settings_menu/presentation/screens/settings_menu_screen.dart
++++ b/lib/features/settings_menu/presentation/screens/settings_menu_screen.dart
+@@ -132,6 +132,19 @@ class SettingsMenuScreenState extends State<SettingsMenuScreen> {
+                       },
+                     ),
+ 
++                  SectionItem(
++                    title: AppLocalizations.of(context)!.lockScreen,
++                    titleStyle: Theme.of(context).textTheme.bodyLarge,
++                    leading: const Icon(
++                      Icons.lock_outline,
++                      size: 24,
++                      color: AppColors.onSurfaceVariant,
++                    ),
++                    onTap: () {
++                      Navigator.of(context).pushNamed(AppRoutes.lockScreen);
++                    },
++                  ),
++
+                   SectionItem(
+                     title: AppLocalizations.of(context)!.sound,
+                     titleStyle: Theme.of(context).textTheme.bodyLarge,
+diff --git a/lib/generated/lockscreen.dart b/lib/generated/lockscreen.dart
+new file mode 100644
+index 0000000..c7d3245
+--- /dev/null
++++ b/lib/generated/lockscreen.dart
+@@ -0,0 +1,98 @@
++// Generated by mxconfig-codegen from `org.mechanix.lockscreen` (schema v1). Do not edit.
++
++import 'dart:core' as $core;
++
++import 'package:mxconfig_dart/mxconfig.dart' as $mx;
++
++/// The namespace this client reads and writes.
++const $core.String _namespace = 'org.mechanix.lockscreen';
++
++/// The schema text, which the client reads with.
++const $core.String _schema =
++    'namespace = "org.mechanix.lockscreen"\n'
++    'version = 1\n'
++    'dir = "mechanix/lockscreen"\n'
++    '\n'
++    '[keys.pin_auto_submit]\n'
++    'type = "bool"\n'
++    'default = false\n'
++    'label = "Unlock when the PIN is complete"\n'
++    'description = "Check the PIN as soon as its last digit is typed, without pressing the arrow."\n';
++
++/// A typed handle on `org.mechanix.lockscreen`.
++class LockscreenSettings {
++  LockscreenSettings._(this.settings);
++
++  /// The untyped handle: its schema, revision and diagnostics.
++  final $mx.Settings settings;
++
++  /// Open the namespace with the schema it was generated from.
++  static $core.Future<LockscreenSettings> open({$core.String? libraryPath}) async =>
++      LockscreenSettings._(await $mx.Settings.open(_namespace,
++          schema: _schema, libraryPath: libraryPath));
++
++  /// Every change as a typed [LockscreenSettingsChange].
++  $core.Stream<LockscreenSettingsChange> changes() =>
++      settings.watchTyped(LockscreenSettingsChange.from, LockscreenSettingsChange.fromAsset);
++
++  /// Edits to several keys, written together as one batch.
++  LockscreenSettingsEdit edit() => LockscreenSettingsEdit._(settings.edit());
++
++  /// Check the PIN as soon as its last digit is typed, without pressing the arrow.
++  $core.bool get pinAutoSubmit => settings.getBool('pin_auto_submit') ?? false;
++
++  /// Set it for the user.
++  void setPinAutoSubmit($core.bool value) => settings.setBool('pin_auto_submit', value);
++
++  /// Unset it, so a lower layer or the default applies.
++  void clearPinAutoSubmit() => settings.clear('pin_auto_submit');
++}
++
++/// Edits to `org.mechanix.lockscreen`, written together by [write].
++class LockscreenSettingsEdit {
++  LockscreenSettingsEdit._(this._edit);
++
++  final $mx.SettingsEdit _edit;
++
++  /// Check the PIN as soon as its last digit is typed, without pressing the arrow.
++  LockscreenSettingsEdit pinAutoSubmit($core.bool value) => this.._edit.setBool('pin_auto_submit', value);
++
++  /// Unset `pin_auto_submit`, so a lower layer or the default applies.
++  LockscreenSettingsEdit clearPinAutoSubmit() => this.._edit.clear('pin_auto_submit');
++
++  /// Write the edits as one batch.
++  void write() => _edit.write();
++}
++
++/// A change in `org.mechanix.lockscreen`, with the key's new value in its type.
++sealed class LockscreenSettingsChange<T> {
++  const LockscreenSettingsChange(this.value);
++
++  final T value;
++
++  @$core.override
++  $core.bool operator ==($core.Object other) =>
++      other.runtimeType == runtimeType && other is LockscreenSettingsChange && other.value == value;
++
++  @$core.override
++  $core.int get hashCode => $core.Object.hash(runtimeType, value);
++
++  /// [change] as a typed change, if it is for one of these keys.
++  static LockscreenSettingsChange? from($mx.Change change) => switch (change.key) {
++        'pin_auto_submit' => PinAutoSubmitChange(change.boolValue ?? false),
++        _ => null,
++      };
++
++  /// The typed change for asset [id], if it is one of these assets.
++  static LockscreenSettingsChange? fromAsset($core.String id) => switch (id) {
++        _ => null,
++      };
++}
++
++/// `pin_auto_submit` changed.
++final class PinAutoSubmitChange extends LockscreenSettingsChange<$core.bool> {
++  const PinAutoSubmitChange(super.value);
++
++  @$core.override
++  $core.String toString() => 'pin_auto_submit = $value';
++}
+diff --git a/lib/l10n/app_en.arb b/lib/l10n/app_en.arb
+index 2b3dbe9..73b4114 100644
+--- a/lib/l10n/app_en.arb
++++ b/lib/l10n/app_en.arb
+@@ -745,6 +745,30 @@
+   "screenOffTwoMinutes": "2 minutes",
+   "screenOffFiveMinutes": "5 minutes",
+   "screenOffNever": "Never",
++  "lockScreen": "Lock screen",
++  "lockScreenPin": "PIN",
++  "lockScreenPinOff": "Off",
++  "lockScreenPinDigits": "{count} digits",
++  "@lockScreenPinDigits": {
++    "placeholders": {
++      "count": {"type": "int"}
++    }
++  },
++  "lockScreenSetPin": "Set a PIN",
++  "lockScreenChangePin": "Change PIN",
++  "lockScreenRemovePin": "Remove PIN",
++  "lockScreenPinHint": "Unlock with a 4 or 6 digit PIN instead of your password. Changing it asks for your password.",
++  "lockScreenAutoSubmit": "Unlock when the PIN is complete",
++  "lockScreenAutoSubmitHint": "Check the PIN as soon as its last digit is typed.",
++  "lockScreenUnavailable": "The PIN can't be changed on this device.",
++  "lockScreenEnterPin": "Enter a new PIN",
++  "lockScreenConfirmPin": "Confirm the PIN",
++  "lockScreenPinLengthHint": "4 or 6 digits",
++  "lockScreenPinMismatch": "The PINs don't match",
++  "lockScreenNotAuthorized": "The PIN was not changed.",
++  "lockScreenInvalidPin": "A PIN is 4 or 6 digits.",
++  "lockScreenChangeFailed": "Failed to change the PIN.",
++  "lockScreenSettingFailed": "Failed to update the lock screen setting.",
+   "screenOffMinutes": "{count, plural, =1{1 minute} other{{count} minutes}}",
+   "@screenOffMinutes": {
+     "placeholders": {
+diff --git a/lib/l10n/app_localizations.dart b/lib/l10n/app_localizations.dart
+index 9896218..6939db5 100644
+--- a/lib/l10n/app_localizations.dart
++++ b/lib/l10n/app_localizations.dart
+@@ -2062,6 +2062,120 @@ abstract class AppLocalizations {
+   /// **'Never'**
+   String get screenOffNever;
+ 
++  /// No description provided for @lockScreen.
++  ///
++  /// In en, this message translates to:
++  /// **'Lock screen'**
++  String get lockScreen;
++
++  /// No description provided for @lockScreenPin.
++  ///
++  /// In en, this message translates to:
++  /// **'PIN'**
++  String get lockScreenPin;
++
++  /// No description provided for @lockScreenPinOff.
++  ///
++  /// In en, this message translates to:
++  /// **'Off'**
++  String get lockScreenPinOff;
++
++  /// No description provided for @lockScreenPinDigits.
++  ///
++  /// In en, this message translates to:
++  /// **'{count} digits'**
++  String lockScreenPinDigits(int count);
++
++  /// No description provided for @lockScreenSetPin.
++  ///
++  /// In en, this message translates to:
++  /// **'Set a PIN'**
++  String get lockScreenSetPin;
++
++  /// No description provided for @lockScreenChangePin.
++  ///
++  /// In en, this message translates to:
++  /// **'Change PIN'**
++  String get lockScreenChangePin;
++
++  /// No description provided for @lockScreenRemovePin.
++  ///
++  /// In en, this message translates to:
++  /// **'Remove PIN'**
++  String get lockScreenRemovePin;
++
++  /// No description provided for @lockScreenPinHint.
++  ///
++  /// In en, this message translates to:
++  /// **'Unlock with a 4 or 6 digit PIN instead of your password. Changing it asks for your password.'**
++  String get lockScreenPinHint;
++
++  /// No description provided for @lockScreenAutoSubmit.
++  ///
++  /// In en, this message translates to:
++  /// **'Unlock when the PIN is complete'**
++  String get lockScreenAutoSubmit;
++
++  /// No description provided for @lockScreenAutoSubmitHint.
++  ///
++  /// In en, this message translates to:
++  /// **'Check the PIN as soon as its last digit is typed.'**
++  String get lockScreenAutoSubmitHint;
++
++  /// No description provided for @lockScreenUnavailable.
++  ///
++  /// In en, this message translates to:
++  /// **'The PIN can\'t be changed on this device.'**
++  String get lockScreenUnavailable;
++
++  /// No description provided for @lockScreenEnterPin.
++  ///
++  /// In en, this message translates to:
++  /// **'Enter a new PIN'**
++  String get lockScreenEnterPin;
++
++  /// No description provided for @lockScreenConfirmPin.
++  ///
++  /// In en, this message translates to:
++  /// **'Confirm the PIN'**
++  String get lockScreenConfirmPin;
++
++  /// No description provided for @lockScreenPinLengthHint.
++  ///
++  /// In en, this message translates to:
++  /// **'4 or 6 digits'**
++  String get lockScreenPinLengthHint;
++
++  /// No description provided for @lockScreenPinMismatch.
++  ///
++  /// In en, this message translates to:
++  /// **'The PINs don\'t match'**
++  String get lockScreenPinMismatch;
++
++  /// No description provided for @lockScreenNotAuthorized.
++  ///
++  /// In en, this message translates to:
++  /// **'The PIN was not changed.'**
++  String get lockScreenNotAuthorized;
++
++  /// No description provided for @lockScreenInvalidPin.
++  ///
++  /// In en, this message translates to:
++  /// **'A PIN is 4 or 6 digits.'**
++  String get lockScreenInvalidPin;
++
++  /// No description provided for @lockScreenChangeFailed.
++  ///
++  /// In en, this message translates to:
++  /// **'Failed to change the PIN.'**
++  String get lockScreenChangeFailed;
++
++  /// No description provided for @lockScreenSettingFailed.
++  ///
++  /// In en, this message translates to:
++  /// **'Failed to update the lock screen setting.'**
++  String get lockScreenSettingFailed;
++
+   /// No description provided for @screenOffMinutes.
+   ///
+   /// In en, this message translates to:
+diff --git a/lib/l10n/app_localizations_en.dart b/lib/l10n/app_localizations_en.dart
+index 9112b7e..3430f89 100644
+--- a/lib/l10n/app_localizations_en.dart
++++ b/lib/l10n/app_localizations_en.dart
+@@ -1094,6 +1094,69 @@ class AppLocalizationsEn extends AppLocalizations {
+   @override
+   String get screenOffNever => 'Never';
+ 
++  @override
++  String get lockScreen => 'Lock screen';
++
++  @override
++  String get lockScreenPin => 'PIN';
++
++  @override
++  String get lockScreenPinOff => 'Off';
++
++  @override
++  String lockScreenPinDigits(int count) {
++    return '$count digits';
++  }
++
++  @override
++  String get lockScreenSetPin => 'Set a PIN';
++
++  @override
++  String get lockScreenChangePin => 'Change PIN';
++
++  @override
++  String get lockScreenRemovePin => 'Remove PIN';
++
++  @override
++  String get lockScreenPinHint =>
++      'Unlock with a 4 or 6 digit PIN instead of your password. Changing it asks for your password.';
++
++  @override
++  String get lockScreenAutoSubmit => 'Unlock when the PIN is complete';
++
++  @override
++  String get lockScreenAutoSubmitHint =>
++      'Check the PIN as soon as its last digit is typed.';
++
++  @override
++  String get lockScreenUnavailable =>
++      'The PIN can\'t be changed on this device.';
++
++  @override
++  String get lockScreenEnterPin => 'Enter a new PIN';
++
++  @override
++  String get lockScreenConfirmPin => 'Confirm the PIN';
++
++  @override
++  String get lockScreenPinLengthHint => '4 or 6 digits';
++
++  @override
++  String get lockScreenPinMismatch => 'The PINs don\'t match';
++
++  @override
++  String get lockScreenNotAuthorized => 'The PIN was not changed.';
++
++  @override
++  String get lockScreenInvalidPin => 'A PIN is 4 or 6 digits.';
++
++  @override
++  String get lockScreenChangeFailed => 'Failed to change the PIN.';
++
++  @override
++  String get lockScreenSettingFailed =>
++      'Failed to update the lock screen setting.';
++
+   @override
+   String screenOffMinutes(int count) {
+     String _temp0 = intl.Intl.pluralLogic(
+diff --git a/lib/main.dart b/lib/main.dart
+index 2034d90..6e83e14 100644
+--- a/lib/main.dart
++++ b/lib/main.dart
+@@ -20,6 +20,7 @@ import 'package:mechanix_settings/features/about/presentation/screens/about_scre
+ import 'package:mechanix_settings/features/sound/presentation/screens/sound_screen.dart';
+ import 'package:mechanix_settings/features/language/presentation/screens/language_screen.dart';
+ import 'package:mechanix_settings/features/lighting/presentation/screens/lighting_screen.dart';
++import 'package:mechanix_settings/features/lock_screen/presentation/screens/lock_screen_screen.dart';
+ import 'package:mechanix_settings/l10n/app_localizations.dart';
+ import 'package:mechanix_settings/app_blocs.dart';
+ import 'package:mechanix_settings/app_repositories.dart';
+@@ -117,6 +118,7 @@ class MechanixSettingsApp extends StatelessWidget {
+             AppRoutes.sound: (_) => const SoundScreen(),
+             AppRoutes.language: (_) => const LanguageScreen(),
+             AppRoutes.lighting: (_) => const LightingScreen(),
++            AppRoutes.lockScreen: (_) => const LockScreenScreen(),
+           },
+         );
+       },
+diff --git a/packaging/mxconfig/org.mechanix.settings.toml b/packaging/mxconfig/org.mechanix.settings.toml
+index 7d0950c..6b8c576 100644
+--- a/packaging/mxconfig/org.mechanix.settings.toml
++++ b/packaging/mxconfig/org.mechanix.settings.toml
+@@ -5,3 +5,8 @@ client = "org.mechanix.settings"
+ [[settings]]
+ namespace = "org.mechanix.power"
+ access = "read-write"
++
++# Lock screen: whether the PIN is checked once its last digit is typed.
++[[settings]]
++namespace = "org.mechanix.lockscreen"
++access = "read-write"
+diff --git a/schema/org.mechanix.lockscreen.toml b/schema/org.mechanix.lockscreen.toml
+new file mode 100644
+index 0000000..104c449
+--- /dev/null
++++ b/schema/org.mechanix.lockscreen.toml
+@@ -0,0 +1,9 @@
++namespace = "org.mechanix.lockscreen"
++version = 1
++dir = "mechanix/lockscreen"
++
++[keys.pin_auto_submit]
++type = "bool"
++default = false
++label = "Unlock when the PIN is complete"
++description = "Check the PIN as soon as its last digit is typed, without pressing the arrow."
+diff --git a/test/features/lock_screen/blocs/lock_screen_bloc_test.dart b/test/features/lock_screen/blocs/lock_screen_bloc_test.dart
+new file mode 100644
+index 0000000..0b4a719
+--- /dev/null
++++ b/test/features/lock_screen/blocs/lock_screen_bloc_test.dart
+@@ -0,0 +1,132 @@
++import 'dart:async';
++
++import 'package:bloc_test/bloc_test.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:mechanix_settings/core/exceptions/lock_screen_exceptions.dart';
++import 'package:mechanix_settings/features/lock_screen/blocs/lock_screen_bloc.dart';
++import 'package:mechanix_settings/features/lock_screen/blocs/lock_screen_event.dart';
++import 'package:mechanix_settings/features/lock_screen/blocs/lock_screen_state.dart';
++import 'package:mechanix_settings/features/lock_screen/data/models/pin_status.dart';
++import 'package:mechanix_settings/features/lock_screen/data/repositories/lock_screen_repository.dart';
++import 'package:mocktail/mocktail.dart';
++
++class MockLockScreenRepository extends Mock implements LockScreenRepository {}
++
++void main() {
++  late MockLockScreenRepository repo;
++  late StreamController<void> pinChanges;
++  late StreamController<bool> autoSubmitChanges;
++
++  setUp(() {
++    repo = MockLockScreenRepository();
++    pinChanges = StreamController<void>.broadcast();
++    autoSubmitChanges = StreamController<bool>.broadcast();
++    when(() => repo.getPinStatus()).thenAnswer((_) async => PinStatus.none);
++    when(() => repo.getAutoSubmit()).thenAnswer((_) async => false);
++    when(() => repo.pinChanges()).thenAnswer((_) => pinChanges.stream);
++    when(
++      () => repo.autoSubmitChanges(),
++    ).thenAnswer((_) => autoSubmitChanges.stream);
++  });
++
++  tearDown(() async {
++    await pinChanges.close();
++    await autoSubmitChanges.close();
++  });
++
++  const ready = LockScreenState(status: LockScreenStatus.ready);
++  const four = PinStatus(digits: 4);
++
++  blocTest<LockScreenBloc, LockScreenState>(
++    'loads the PIN and the auto-submit setting',
++    build: () {
++      when(() => repo.getPinStatus()).thenAnswer((_) async => four);
++      when(() => repo.getAutoSubmit()).thenAnswer((_) async => true);
++      return LockScreenBloc(repo);
++    },
++    act: (b) => b.add(const LockScreenStarted()),
++    expect: () => [ready.copyWith(pin: four, autoSubmit: true)],
++  );
++
++  blocTest<LockScreenBloc, LockScreenState>(
++    'is unavailable without mxpind',
++    build: () {
++      when(
++        () => repo.getPinStatus(),
++      ).thenThrow(const PinUnavailableException());
++      return LockScreenBloc(repo);
++    },
++    act: (b) => b.add(const LockScreenStarted()),
++    expect: () => [const LockScreenState(status: LockScreenStatus.unavailable)],
++  );
++
++  blocTest<LockScreenBloc, LockScreenState>(
++    'sets a PIN and shows its length',
++    build: () {
++      when(() => repo.setPin('123456')).thenAnswer((_) async {});
++      return LockScreenBloc(repo);
++    },
++    seed: () => ready,
++    act: (b) {
++      when(
++        () => repo.getPinStatus(),
++      ).thenAnswer((_) async => const PinStatus(digits: 6));
++      b.add(const PinSetRequested('123456'));
++    },
++    expect: () => [
++      ready.copyWith(busy: true),
++      ready.copyWith(pin: const PinStatus(digits: 6)),
++    ],
++  );
++
++  blocTest<LockScreenBloc, LockScreenState>(
++    'a dismissed password prompt changes nothing and says so',
++    build: () {
++      when(() => repo.removePin()).thenThrow(const PinNotAuthorizedException());
++      return LockScreenBloc(repo);
++    },
++    seed: () => ready.copyWith(pin: four),
++    act: (b) => b.add(const PinRemoveRequested()),
++    expect: () => [
++      ready.copyWith(pin: four, busy: true),
++      ready.copyWith(pin: four, error: LockScreenError.notAuthorized),
++    ],
++  );
++
++  blocTest<LockScreenBloc, LockScreenState>(
++    'a failed auto-submit write rolls back',
++    build: () {
++      when(
++        () => repo.setAutoSubmit(true),
++      ).thenThrow(const LockScreenSettingException());
++      return LockScreenBloc(repo);
++    },
++    seed: () => ready.copyWith(pin: four),
++    act: (b) => b.add(const AutoSubmitToggled(true)),
++    expect: () => [
++      ready.copyWith(pin: four, autoSubmit: true),
++      ready.copyWith(pin: four, error: LockScreenError.settingFailed),
++    ],
++  );
++
++  test('follows PIN changes made elsewhere', () async {
++    final bloc = LockScreenBloc(repo)..add(const LockScreenStarted());
++    addTearDown(bloc.close);
++    await pumpEventQueue();
++    when(() => repo.getPinStatus()).thenAnswer((_) async => four);
++    pinChanges.add(null);
++    autoSubmitChanges.add(true);
++    await pumpEventQueue();
++    expect(bloc.state.pin, four);
++    expect(bloc.state.autoSubmit, isTrue);
++  });
++
++  test('validates PINs as mxpin does', () {
++    for (final ok in ['1234', '123456']) {
++      expect(PinStatus.isValid(ok), isTrue, reason: ok);
++    }
++    for (final bad in ['', '123', '12345', '1234567', '12a4', '١٢٣٤']) {
++      expect(PinStatus.isValid(bad), isFalse, reason: bad);
++    }
++  });
++}
+diff --git a/test/features/lock_screen/data/lock_screen_repository_impl_test.dart b/test/features/lock_screen/data/lock_screen_repository_impl_test.dart
+new file mode 100644
+index 0000000..26961a4
+--- /dev/null
++++ b/test/features/lock_screen/data/lock_screen_repository_impl_test.dart
+@@ -0,0 +1,93 @@
++import 'dart:async';
++import 'dart:io';
++
++import 'package:flutter_test/flutter_test.dart';
++import 'package:mechanix_settings/core/exceptions/lock_screen_exceptions.dart';
++import 'package:mechanix_settings/features/lock_screen/data/models/pin_status.dart';
++import 'package:mechanix_settings/features/lock_screen/data/repositories/lock_screen_repository_impl.dart';
++import 'package:mechanix_settings/features/lock_screen/data/services/pin_service.dart';
++import 'package:mechanix_settings/generated/lockscreen.dart';
++import 'package:mxconfig_dart/testing.dart';
++
++/// mxpind, in memory.
++class FakePinService implements PinService {
++  PinStatus current = PinStatus.none;
++  Object? failWith;
++  final sets = <String>[];
++  final changes_ = StreamController<void>.broadcast();
++
++  @override
++  Future<PinStatus> status() async => current;
++
++  @override
++  Future<void> set(String pin) async {
++    if (failWith != null) throw failWith!;
++    sets.add(pin);
++    current = PinStatus(digits: pin.length);
++  }
++
++  @override
++  Future<void> unset() async {
++    if (failWith != null) throw failWith!;
++    current = PinStatus.none;
++  }
++
++  @override
++  Stream<void> changes() => changes_.stream;
++
++  @override
++  Future<void> close() => changes_.close();
++}
++
++void main() {
++  late Directory dir;
++  late LockscreenSettings settings;
++  late FakePinService pin;
++  late LockScreenRepositoryImpl repo;
++
++  setUp(() async {
++    dir = Directory.systemTemp.createTempSync('lockscreen-repo');
++    await useUserDir(dir.path);
++    settings = await LockscreenSettings.open();
++    pin = FakePinService();
++    repo = LockScreenRepositoryImpl(
++      pin: pin,
++      openSettings: () async => settings,
++    );
++  });
++
++  tearDown(() async {
++    await repo.close();
++    dir.deleteSync(recursive: true);
++  });
++
++  test('sets, reports and removes the PIN', () async {
++    await repo.setPin('2468');
++    expect(pin.sets, ['2468']);
++    expect((await repo.getPinStatus()).digits, 4);
++    await repo.removePin();
++    expect((await repo.getPinStatus()).isSet, isFalse);
++  });
++
++  test('refuses a malformed PIN without asking mxpind', () async {
++    expect(() => repo.setPin('12345'), throwsA(isA<InvalidPinException>()));
++    expect(pin.sets, isEmpty);
++  });
++
++  test('passes on a refused password prompt', () async {
++    pin.failWith = const PinNotAuthorizedException();
++    expect(
++      () => repo.setPin('1234'),
++      throwsA(isA<PinNotAuthorizedException>()),
++    );
++  });
++
++  test('auto-submit is the lock screen\'s own setting', () async {
++    expect(await repo.getAutoSubmit(), isFalse);
++    final next = repo.autoSubmitChanges().first;
++    await pumpEventQueue();
++    await repo.setAutoSubmit(true);
++    expect(settings.pinAutoSubmit, isTrue);
++    expect(await next.timeout(const Duration(seconds: 5)), isTrue);
++  });
++}
+diff --git a/test/features/lock_screen/presentation/lock_screen_screen_test.dart b/test/features/lock_screen/presentation/lock_screen_screen_test.dart
+new file mode 100644
+index 0000000..cf7afac
+--- /dev/null
++++ b/test/features/lock_screen/presentation/lock_screen_screen_test.dart
+@@ -0,0 +1,103 @@
++import 'package:bloc_test/bloc_test.dart';
++import 'package:flutter/material.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:mechanix_settings/features/lock_screen/blocs/lock_screen_bloc.dart';
++import 'package:mechanix_settings/features/lock_screen/blocs/lock_screen_event.dart';
++import 'package:mechanix_settings/features/lock_screen/blocs/lock_screen_state.dart';
++import 'package:mechanix_settings/features/lock_screen/data/models/pin_status.dart';
++import 'package:mechanix_settings/features/lock_screen/presentation/screens/lock_screen_screen.dart';
++import 'package:mechanix_settings/l10n/app_localizations.dart';
++import 'package:mocktail/mocktail.dart';
++
++class MockLockScreenBloc extends MockBloc<LockScreenEvent, LockScreenState>
++    implements LockScreenBloc {}
++
++void main() {
++  late MockLockScreenBloc bloc;
++  late AppLocalizations l10n;
++
++  setUpAll(() => registerFallbackValue(const LockScreenStarted()));
++  setUp(() => bloc = MockLockScreenBloc());
++
++  Future<void> pump(WidgetTester tester, LockScreenState state) async {
++    when(() => bloc.state).thenReturn(state);
++    await tester.pumpWidget(
++      MaterialApp(
++        localizationsDelegates: AppLocalizations.localizationsDelegates,
++        supportedLocales: AppLocalizations.supportedLocales,
++        home: BlocProvider<LockScreenBloc>.value(
++          value: bloc,
++          child: const LockScreenScreen(),
++        ),
++      ),
++    );
++    await tester.pumpAndSettle();
++    l10n = AppLocalizations.of(tester.element(find.byType(LockScreenScreen)))!;
++  }
++
++  const ready = LockScreenState(status: LockScreenStatus.ready);
++
++  testWidgets('without a PIN offers to set one', (tester) async {
++    await pump(tester, ready);
++    expect(find.text(l10n.lockScreenPinOff), findsOneWidget);
++    expect(find.text(l10n.lockScreenSetPin), findsOneWidget);
++    expect(find.text(l10n.lockScreenRemovePin), findsNothing);
++    expect(find.text(l10n.lockScreenAutoSubmit), findsNothing);
++  });
++
++  testWidgets('with a PIN offers change, remove and auto-submit', (
++    tester,
++  ) async {
++    await pump(tester, ready.copyWith(pin: const PinStatus(digits: 6)));
++    expect(find.text(l10n.lockScreenPinDigits(6)), findsOneWidget);
++    expect(find.text(l10n.lockScreenChangePin), findsOneWidget);
++    await tester.tap(find.text(l10n.lockScreenRemovePin));
++    verify(() => bloc.add(const PinRemoveRequested())).called(1);
++    expect(find.text(l10n.lockScreenAutoSubmit), findsOneWidget);
++  });
++
++  testWidgets('says when the PIN service is missing', (tester) async {
++    await pump(
++      tester,
++      const LockScreenState(status: LockScreenStatus.unavailable),
++    );
++    expect(find.text(l10n.lockScreenUnavailable), findsOneWidget);
++  });
++
++  testWidgets('a PIN is entered twice, then set', (tester) async {
++    await pump(tester, ready);
++    await tester.tap(find.text(l10n.lockScreenSetPin));
++    await tester.pumpAndSettle();
++    expect(find.text(l10n.lockScreenEnterPin), findsOneWidget);
++
++    await tester.enterText(find.byType(TextField), '2468');
++    await tester.pump();
++    await tester.tap(find.byKey(const ValueKey('pin_next')));
++    await tester.pumpAndSettle();
++    expect(find.text(l10n.lockScreenConfirmPin), findsOneWidget);
++
++    await tester.enterText(find.byType(TextField), '2468');
++    await tester.pump();
++    await tester.tap(find.byKey(const ValueKey('pin_next')));
++    await tester.pumpAndSettle();
++    verify(() => bloc.add(const PinSetRequested('2468'))).called(1);
++  });
++
++  testWidgets('a mismatched confirmation starts over', (tester) async {
++    await pump(tester, ready);
++    await tester.tap(find.text(l10n.lockScreenSetPin));
++    await tester.pumpAndSettle();
++    await tester.enterText(find.byType(TextField), '2468');
++    await tester.pump();
++    await tester.tap(find.byKey(const ValueKey('pin_next')));
++    await tester.pumpAndSettle();
++    await tester.enterText(find.byType(TextField), '1357');
++    await tester.pump();
++    await tester.tap(find.byKey(const ValueKey('pin_next')));
++    await tester.pumpAndSettle();
++    expect(find.text(l10n.lockScreenPinMismatch), findsOneWidget);
++    expect(find.text(l10n.lockScreenEnterPin), findsOneWidget);
++    verifyNever(() => bloc.add(any(that: isA<PinSetRequested>())));
++  });
++}
