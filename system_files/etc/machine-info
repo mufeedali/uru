@@ -1,0 +1,3 @@
+# The RP6 has no DMI, so hostnamed reports no model without these (Settings > About shows them).
+HARDWARE_VENDOR=Retroid
+HARDWARE_MODEL="Retroid Pocket 6"
