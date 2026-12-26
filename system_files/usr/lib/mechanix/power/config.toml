@@ -1,0 +1,6 @@
+# Uru's defaults for mxpowerd (org.mechanix.power, vendor layer). The RP6 suspends and resumes
+# reliably, so sleeping suspends; a power-button press sleeps at once (the user can change that
+# in Settings).
+[sleep]
+suspend = true
+power_key = "sleep"

@@ -1,0 +1,1016 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mufeed Ali <me@mufeed.dev>
+Date: Sat, 26 Dec 2026 16:14:11 +0530
+Subject: [PATCH 12/12] feat(sleep): power button and sleep when idle
+
+A Sleep page on mxpowerd's sleep.power_key and sleep.when_idle (org.mechanix.power, schema
+updated from mxpowerd and its client regenerated): what a power button press does, and whether
+idle ends in sleep. When the OS hasn't set sleep.suspend, the page says sleeping only locks and
+turns the screen off.
+---
+ lib/app_blocs.dart                            |   7 +
+ lib/app_repositories.dart                     |   4 +
+ lib/core/constants/app_routes.dart            |   1 +
+ .../screens/settings_menu_screen.dart         |  13 ++
+ lib/features/sleep/blocs/sleep_bloc.dart      | 138 ++++++++++++++++++
+ lib/features/sleep/data/sleep_repository.dart | 109 ++++++++++++++
+ .../sleep/presentation/sleep_screen.dart      | 136 +++++++++++++++++
+ lib/generated/power.dart                      | 115 ++++++++++++++-
+ lib/l10n/app_en.arb                           |   9 ++
+ lib/l10n/app_localizations.dart               |  54 +++++++
+ lib/l10n/app_localizations_en.dart            |  30 ++++
+ lib/main.dart                                 |   2 +
+ schema/org.mechanix.power.toml                |  25 ++++
+ .../features/sleep/sleep_repository_test.dart |  31 ++++
+ test/features/sleep/sleep_test.dart           | 114 +++++++++++++++
+ 15 files changed, 787 insertions(+), 1 deletion(-)
+ create mode 100644 lib/features/sleep/blocs/sleep_bloc.dart
+ create mode 100644 lib/features/sleep/data/sleep_repository.dart
+ create mode 100644 lib/features/sleep/presentation/sleep_screen.dart
+ create mode 100644 test/features/sleep/sleep_repository_test.dart
+ create mode 100644 test/features/sleep/sleep_test.dart
+
+diff --git a/lib/app_blocs.dart b/lib/app_blocs.dart
+index 7431ddd..2782706 100644
+--- a/lib/app_blocs.dart
++++ b/lib/app_blocs.dart
+@@ -27,6 +27,8 @@ import 'package:mechanix_settings/features/controller/blocs/controller_bloc.dart
+ import 'package:mechanix_settings/features/controller/data/repositories/controller_repository.dart';
+ import 'package:mechanix_settings/features/developer/blocs/developer_bloc.dart';
+ import 'package:mechanix_settings/features/developer/data/repositories/developer_repository.dart';
++import 'package:mechanix_settings/features/sleep/blocs/sleep_bloc.dart';
++import 'package:mechanix_settings/features/sleep/data/sleep_repository.dart';
+ import 'package:mechanix_settings/features/performance/blocs/performance_bloc.dart';
+ import 'package:mechanix_settings/features/performance/blocs/performance_event.dart';
+ import 'package:mechanix_settings/features/performance/data/repositories/performance_repository.dart';
+@@ -118,6 +120,11 @@ class AppBlocs extends StatelessWidget {
+               DeveloperBloc(context.read<DeveloperRepository>())
+                 ..add(const DeveloperStarted()),
+         ),
++        BlocProvider<SleepBloc>(
++          create: (context) =>
++              SleepBloc(context.read<SleepRepository>())
++                ..add(const SleepStarted()),
++        ),
+         BlocProvider<LockScreenBloc>(
+           create: (context) =>
+               LockScreenBloc(context.read<LockScreenRepository>())
+diff --git a/lib/app_repositories.dart b/lib/app_repositories.dart
+index 94b2c35..1f7e9a1 100644
+--- a/lib/app_repositories.dart
++++ b/lib/app_repositories.dart
+@@ -18,6 +18,7 @@ import 'package:mechanix_settings/features/lock_screen/data/repositories/lock_sc
+ import 'package:mechanix_settings/features/controller/data/repositories/controller_repository.dart';
+ import 'package:mechanix_settings/features/controller/data/repositories/controller_repository_impl.dart';
+ import 'package:mechanix_settings/features/developer/data/repositories/developer_repository.dart';
++import 'package:mechanix_settings/features/sleep/data/sleep_repository.dart';
+ import 'package:mechanix_settings/features/performance/data/repositories/performance_repository.dart';
+ import 'package:mechanix_settings/features/performance/data/repositories/performance_repository_impl.dart';
+ import 'package:mechanix_settings/features/language/data/repositories/language_repository_impl.dart';
+@@ -75,6 +76,9 @@ class AppRepositories extends StatelessWidget {
+         RepositoryProvider<DeveloperRepository>(
+           create: (_) => DeveloperRepositoryImpl(),
+         ),
++        RepositoryProvider<SleepRepository>(
++          create: (_) => SleepRepositoryImpl(),
++        ),
+       ],
+       child: child,
+     );
+diff --git a/lib/core/constants/app_routes.dart b/lib/core/constants/app_routes.dart
+index e46c9c5..d236746 100644
+--- a/lib/core/constants/app_routes.dart
++++ b/lib/core/constants/app_routes.dart
+@@ -10,5 +10,6 @@ class AppRoutes {
+   static const performance = '/performance';
+   static const controller = '/controller';
+   static const developer = '/developer';
++  static const sleep = '/sleep';
+ }
+ 
+diff --git a/lib/features/settings_menu/presentation/screens/settings_menu_screen.dart b/lib/features/settings_menu/presentation/screens/settings_menu_screen.dart
+index 08b3bd2..bc44c9b 100644
+--- a/lib/features/settings_menu/presentation/screens/settings_menu_screen.dart
++++ b/lib/features/settings_menu/presentation/screens/settings_menu_screen.dart
+@@ -162,6 +162,19 @@ class SettingsMenuScreenState extends State<SettingsMenuScreen> {
+                       },
+                     ),
+ 
++                  SectionItem(
++                    title: AppLocalizations.of(context)!.sleep,
++                    titleStyle: Theme.of(context).textTheme.bodyLarge,
++                    leading: const Icon(
++                      Icons.bedtime_outlined,
++                      size: 24,
++                      color: AppColors.onSurfaceVariant,
++                    ),
++                    onTap: () {
++                      Navigator.of(context).pushNamed(AppRoutes.sleep);
++                    },
++                  ),
++
+                   SectionItem(
+                     title: AppLocalizations.of(context)!.lockScreen,
+                     titleStyle: Theme.of(context).textTheme.bodyLarge,
+diff --git a/lib/features/sleep/blocs/sleep_bloc.dart b/lib/features/sleep/blocs/sleep_bloc.dart
+new file mode 100644
+index 0000000..ed4d302
+--- /dev/null
++++ b/lib/features/sleep/blocs/sleep_bloc.dart
+@@ -0,0 +1,138 @@
++import 'package:equatable/equatable.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
++import 'package:mechanix_settings/core/utils/app_logger.dart';
++import 'package:mechanix_settings/features/sleep/data/sleep_repository.dart';
++import 'package:mechanix_settings/generated/power.dart';
++
++sealed class SleepEvent extends Equatable {
++  const SleepEvent();
++
++  @override
++  List<Object?> get props => [];
++}
++
++class SleepStarted extends SleepEvent {
++  const SleepStarted();
++}
++
++class PowerKeySelected extends SleepEvent {
++  final SleepPowerKey value;
++  const PowerKeySelected(this.value);
++
++  @override
++  List<Object?> get props => [value];
++}
++
++class SleepWhenIdleToggled extends SleepEvent {
++  final bool on;
++  const SleepWhenIdleToggled(this.on);
++
++  @override
++  List<Object?> get props => [on];
++}
++
++class SleepState extends Equatable {
++  final bool loaded;
++  final SleepPowerKey powerKey;
++  final bool whenIdle;
++  final bool suspends;
++
++  /// The last write failed; shown once.
++  final bool failed;
++
++  const SleepState({
++    this.loaded = false,
++    this.powerKey = SleepPowerKey.screenOff,
++    this.whenIdle = true,
++    this.suspends = false,
++    this.failed = false,
++  });
++
++  SleepState copyWith({
++    bool? loaded,
++    SleepPowerKey? powerKey,
++    bool? whenIdle,
++    bool? suspends,
++    bool failed = false,
++  }) => SleepState(
++    loaded: loaded ?? this.loaded,
++    powerKey: powerKey ?? this.powerKey,
++    whenIdle: whenIdle ?? this.whenIdle,
++    suspends: suspends ?? this.suspends,
++    failed: failed,
++  );
++
++  SleepState withSettings(SleepSettings s) => copyWith(
++    loaded: true,
++    powerKey: s.powerKey,
++    whenIdle: s.whenIdle,
++    suspends: s.suspends,
++  );
++
++  @override
++  List<Object?> get props => [loaded, powerKey, whenIdle, suspends, failed];
++}
++
++class SleepBloc extends Bloc<SleepEvent, SleepState> {
++  final SleepRepository _repository;
++
++  SleepBloc(this._repository) : super(const SleepState()) {
++    on<SleepStarted>(_onStarted);
++    on<PowerKeySelected>(
++      (e, emit) => _write(
++        emit,
++        state.copyWith(powerKey: e.value),
++        () => _repository.setPowerKey(e.value),
++      ),
++    );
++    on<SleepWhenIdleToggled>(
++      (e, emit) => _write(
++        emit,
++        state.copyWith(whenIdle: e.on),
++        () => _repository.setWhenIdle(e.on),
++      ),
++    );
++  }
++
++  Future<void> _onStarted(SleepStarted event, Emitter<SleepState> emit) async {
++    try {
++      emit(state.withSettings(await _repository.read()));
++    } catch (e, stack) {
++      AppLogger.e("SleepBloc: reading", error: e, stack: stack);
++      return;
++    }
++    Future<void> reload({bool failed = false}) async {
++      final settings = await _repository.read();
++      emit(state.withSettings(settings).copyWith(failed: failed));
++    }
++
++    await Future.wait([
++      emit.onEach<void>(
++        _repository.changes(),
++        onData: (_) => reload(),
++        onError: (e, stack) =>
++            AppLogger.e("SleepBloc: changes", error: e, stack: stack),
++      ),
++      emit.onEach<void>(
++        _repository.writeFailures(),
++        onData: (_) => reload(failed: true),
++        onError: (e, stack) =>
++            AppLogger.e("SleepBloc: write failures", error: e, stack: stack),
++      ),
++    ]);
++  }
++
++  Future<void> _write(
++    Emitter<SleepState> emit,
++    SleepState next,
++    Future<void> Function() write,
++  ) async {
++    final before = state;
++    emit(next);
++    try {
++      await write();
++    } on SleepWriteException {
++      emit(before.copyWith(failed: true));
++    }
++  }
++}
+diff --git a/lib/features/sleep/data/sleep_repository.dart b/lib/features/sleep/data/sleep_repository.dart
+new file mode 100644
+index 0000000..a2406bf
+--- /dev/null
++++ b/lib/features/sleep/data/sleep_repository.dart
+@@ -0,0 +1,109 @@
++import 'package:mechanix_settings/core/constants/app_id.dart';
++import 'package:mechanix_settings/core/utils/app_logger.dart';
++import 'package:mechanix_settings/generated/power.dart';
++import 'package:mxconfig_dart/mxconfig.dart';
++
++/// Sleep, as mxpowerd's own settings (`org.mechanix.power`, granted by this
++/// app's manifest).
++class SleepSettings {
++  final SleepPowerKey powerKey;
++  final bool whenIdle;
++
++  /// Whether sleeping suspends the device, which the OS decides.
++  final bool suspends;
++
++  const SleepSettings({
++    required this.powerKey,
++    required this.whenIdle,
++    required this.suspends,
++  });
++}
++
++class SleepWriteException implements Exception {
++  const SleepWriteException();
++}
++
++abstract class SleepRepository {
++  Future<SleepSettings> read();
++  Future<void> setPowerKey(SleepPowerKey value);
++  Future<void> setWhenIdle(bool value);
++
++  /// Fires when a sleep setting changes, here or elsewhere.
++  Stream<void> changes();
++
++  /// A write mxpowerd's settings refused.
++  Stream<void> writeFailures();
++  Future<void> close();
++}
++
++class SleepRepositoryImpl implements SleepRepository {
++  final Future<PowerSettings> Function() _open;
++  Future<PowerSettings>? _opening;
++
++  SleepRepositoryImpl({Future<PowerSettings> Function()? open})
++    : _open = open ?? _openPower;
++
++  static Future<PowerSettings> _openPower() {
++    Settings.appId ??= settingsAppId;
++    return PowerSettings.open();
++  }
++
++  Future<PowerSettings> _power() async {
++    final opening = _opening ??= _open();
++    try {
++      return await opening;
++    } catch (_) {
++      if (identical(_opening, opening)) _opening = null;
++      rethrow;
++    }
++  }
++
++  @override
++  Future<SleepSettings> read() async {
++    final sleep = (await _power()).sleep;
++    return SleepSettings(
++      powerKey: sleep.powerKey,
++      whenIdle: sleep.whenIdle,
++      suspends: sleep.suspend,
++    );
++  }
++
++  Future<void> _write(void Function(Sleep sleep) write) async {
++    try {
++      write((await _power()).sleep);
++    } catch (e, stack) {
++      AppLogger.e("Failed to write a sleep setting", error: e, stack: stack);
++      throw const SleepWriteException();
++    }
++  }
++
++  @override
++  Future<void> setPowerKey(SleepPowerKey value) =>
++      _write((s) => s.setPowerKey(value));
++
++  @override
++  Future<void> setWhenIdle(bool value) => _write((s) => s.setWhenIdle(value));
++
++  @override
++  Stream<void> changes() async* {
++    await for (final change in (await _power()).changes()) {
++      if (change is SleepPowerKeyChange ||
++          change is SleepWhenIdleChange ||
++          change is SleepSuspendChange) {
++        yield null;
++      }
++    }
++  }
++
++  @override
++  Stream<void> writeFailures() async* {
++    yield* (await _power()).settings.watchWriteFailed().map((_) {});
++  }
++
++  @override
++  Future<void> close() async {
++    final opening = _opening;
++    _opening = null;
++    (await opening)?.settings.dispose();
++  }
++}
+diff --git a/lib/features/sleep/presentation/sleep_screen.dart b/lib/features/sleep/presentation/sleep_screen.dart
+new file mode 100644
+index 0000000..e6ba4ca
+--- /dev/null
++++ b/lib/features/sleep/presentation/sleep_screen.dart
+@@ -0,0 +1,136 @@
++import 'package:flutter/material.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
++import 'package:mechanix_settings/core/constants/icons.dart';
++import 'package:mechanix_settings/core/widgets/selection_sheet.dart';
++import 'package:mechanix_settings/features/sleep/blocs/sleep_bloc.dart';
++import 'package:mechanix_settings/generated/power.dart';
++import 'package:mechanix_settings/l10n/app_localizations.dart';
++import 'package:widgets/widgets.dart';
++
++const _tilePadding = EdgeInsets.symmetric(vertical: 18, horizontal: 24);
++
++class SleepScreen extends StatelessWidget {
++  const SleepScreen({super.key});
++
++  static String powerKeyName(AppLocalizations l10n, SleepPowerKey v) =>
++      switch (v) {
++        SleepPowerKey.screenOff => l10n.sleepPowerKeyScreenOff,
++        SleepPowerKey.sleep => l10n.sleepPowerKeySleep,
++      };
++
++  void _pickPowerKey(BuildContext context, SleepState state) {
++    final l10n = AppLocalizations.of(context)!;
++    final bloc = context.read<SleepBloc>();
++    MechanixBottomSheet.showModal<void>(
++      context: context,
++      showDragHandle: true,
++      builder: (sheet) => SelectionSheet(
++        title: l10n.sleepPowerKey,
++        message: l10n.sleepPowerKeyHint,
++        options: [
++          for (final v in SleepPowerKey.values)
++            SelectionOption(
++              key: ValueKey('power_key_${v.value}'),
++              label: powerKeyName(l10n, v),
++              isSelected: v == state.powerKey,
++              onSelect: () {
++                bloc.add(PowerKeySelected(v));
++                Navigator.of(sheet).pop();
++              },
++            ),
++        ],
++      ),
++    );
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    final l10n = AppLocalizations.of(context)!;
++    final theme = Theme.of(context);
++    final hintStyle = theme.textTheme.bodyMedium?.copyWith(
++      color: theme.colorScheme.onSurfaceVariant,
++    );
++
++    return BlocListener<SleepBloc, SleepState>(
++      listenWhen: (a, b) => b.failed && !a.failed,
++      listener: (context, _) => ScaffoldMessenger.of(
++        context,
++      ).showSnackBar(SnackBar(content: Text(l10n.sleepSetFailed))),
++      child: Scaffold(
++        backgroundColor: theme.colorScheme.surfaceContainerLowest,
++        appBar: MechanixAppBar.small(
++          primary: false,
++          leading: MechanixIconButton.standard(
++            size: IconButtonSize.small,
++            icon: ImageIcon(
++              const AssetImage(SettingIcons.back),
++              color: theme.colorScheme.onSurface,
++            ),
++            onPressed: () => Navigator.pop(context),
++          ),
++          titleSpacing: 0,
++          leadingWidth: 48,
++          title: Text(
++            l10n.sleep.toUpperCase(),
++            style: theme.textTheme.headlineSmall!.copyWith(
++              color: theme.colorScheme.onSurface,
++            ),
++          ),
++          backgroundColor: Colors.transparent,
++        ),
++        body: BlocBuilder<SleepBloc, SleepState>(
++          builder: (context, state) {
++            if (!state.loaded) {
++              return const Center(child: CircularProgressIndicator());
++            }
++            final bloc = context.read<SleepBloc>();
++            return SingleChildScrollView(
++              child: Column(
++                spacing: 8,
++                crossAxisAlignment: CrossAxisAlignment.start,
++                children: [
++                  MechanixListTile(
++                    key: const ValueKey('sleep_power_key'),
++                    contentPadding: _tilePadding,
++                    labelText: l10n.sleepPowerKey,
++                    onTap: () => _pickPowerKey(context, state),
++                    trailingWidgets: [
++                      Text(
++                        powerKeyName(l10n, state.powerKey),
++                        style: theme.textTheme.titleMedium?.copyWith(
++                          color: theme.colorScheme.onSurfaceVariant,
++                        ),
++                      ),
++                    ],
++                  ),
++                  MechanixListTile(
++                    contentPadding: _tilePadding,
++                    labelText: l10n.sleepWhenIdle,
++                    onTap: () =>
++                        bloc.add(SleepWhenIdleToggled(!state.whenIdle)),
++                    trailingWidgets: [
++                      MechanixSwitch(
++                        key: const ValueKey('sleep_when_idle'),
++                        value: state.whenIdle,
++                        onChanged: (v) => bloc.add(SleepWhenIdleToggled(v)),
++                      ),
++                    ],
++                  ),
++                  Padding(
++                    padding: const EdgeInsets.symmetric(horizontal: 24),
++                    child: Text(
++                      state.suspends
++                          ? l10n.sleepWhenIdleHint
++                          : l10n.sleepNoSuspendHint,
++                      style: hintStyle,
++                    ),
++                  ),
++                ],
++              ),
++            );
++          },
++        ),
++      ),
++    );
++  }
++}
+diff --git a/lib/generated/power.dart b/lib/generated/power.dart
+index 95de0d2..0ff2317 100644
+--- a/lib/generated/power.dart
++++ b/lib/generated/power.dart
+@@ -4,6 +4,24 @@ import 'dart:core' as $core;
+ 
+ import 'package:mxconfig_dart/mxconfig.dart' as $mx;
+ 
++/// The values `sleep.power_key` accepts.
++enum SleepPowerKey {
++  screenOff('screen-off'),
++  sleep('sleep');
++
++  const SleepPowerKey(this.value);
++
++  /// The value as written in the schema.
++  final $core.String value;
++
++  /// The value spelled `text` in the schema, if any.
++  static SleepPowerKey? parse($core.String? text) => switch (text) {
++        'screen-off' => SleepPowerKey.screenOff,
++        'sleep' => SleepPowerKey.sleep,
++        _ => null,
++      };
++}
++
+ /// The namespace this client reads and writes.
+ const $core.String _namespace = 'org.mechanix.power';
+ 
+@@ -29,7 +47,32 @@ const $core.String _schema =
+     'type = "bool"\n'
+     'default = false\n'
+     'label = "Keep awake"\n'
+-    'description = "The user keeps the screen on: it neither dims nor goes off for being idle, and the device doesn\'t sleep for it. Apps may still ask for the same on their own."\n';
++    'description = "The user keeps the screen on: it neither dims nor goes off for being idle, and the device doesn\'t sleep for it. Apps may still ask for the same on their own."\n'
++    '\n'
++    '[groups.sleep]\n'
++    'label = "Sleep"\n'
++    'order = 20\n'
++    '\n'
++    '[keys.sleep.power_key]\n'
++    'type = "enum"\n'
++    'values = ["screen-off", "sleep"]\n'
++    'default = "screen-off"\n'
++    'env = "MECHANIX_POWER_KEY"\n'
++    'label = "Power button"\n'
++    'description = "What a press of the power button does while the screen is on: lock and turn the screen off, with idle sleeping soon after, or sleep at once. Holding it opens the power menu."\n'
++    '\n'
++    '[keys.sleep.when_idle]\n'
++    'type = "bool"\n'
++    'default = true\n'
++    'label = "Sleep when idle"\n'
++    'description = "Sleep once the screen has gone off and locked for being idle. Off, idle only locks and turns the screen off."\n'
++    '\n'
++    '[keys.sleep.suspend]\n'
++    'type = "bool"\n'
++    'default = false\n'
++    'managed = true\n'
++    'label = "Suspend"\n'
++    'description = "The device suspends when it sleeps. Off by default, as not every device resumes: sleep then locks and turns the screen off, and the system stays up. The OS sets it for devices that resume."\n';
+ 
+ /// A typed handle on `org.mechanix.power`.
+ class PowerSettings {
+@@ -52,6 +95,9 @@ class PowerSettings {
+ 
+   /// The `screen` group.
+   Screen get screen => Screen._(settings);
++
++  /// The `sleep` group.
++  Sleep get sleep => Sleep._(settings);
+ }
+ 
+ /// Edits to `org.mechanix.power`, written together by [write].
+@@ -72,6 +118,18 @@ class PowerSettingsEdit {
+   /// Unset `screen.timeout`, so a lower layer or the default applies.
+   PowerSettingsEdit clearScreenTimeout() => this.._edit.clear('screen.timeout');
+ 
++  /// What a press of the power button does while the screen is on: lock and turn the screen off, with idle sleeping soon after, or sleep at once. Holding it opens the power menu. `$MECHANIX_POWER_KEY` overrides it.
++  PowerSettingsEdit sleepPowerKey(SleepPowerKey value) => this.._edit.setString('sleep.power_key', value.value);
++
++  /// Unset `sleep.power_key`, so a lower layer or the default applies.
++  PowerSettingsEdit clearSleepPowerKey() => this.._edit.clear('sleep.power_key');
++
++  /// Sleep once the screen has gone off and locked for being idle. Off, idle only locks and turns the screen off.
++  PowerSettingsEdit sleepWhenIdle($core.bool value) => this.._edit.setBool('sleep.when_idle', value);
++
++  /// Unset `sleep.when_idle`, so a lower layer or the default applies.
++  PowerSettingsEdit clearSleepWhenIdle() => this.._edit.clear('sleep.when_idle');
++
+   /// Write the edits as one batch.
+   void write() => _edit.write();
+ }
+@@ -101,6 +159,34 @@ class Screen {
+   void clearTimeout() => settings.clear('screen.timeout');
+ }
+ 
++/// The `sleep` group of `org.mechanix.power`.
++class Sleep {
++  Sleep._(this.settings);
++
++  final $mx.Settings settings;
++
++  /// What a press of the power button does while the screen is on: lock and turn the screen off, with idle sleeping soon after, or sleep at once. Holding it opens the power menu. `$MECHANIX_POWER_KEY` overrides it.
++  SleepPowerKey get powerKey => SleepPowerKey.parse(settings.getString('sleep.power_key')) ?? SleepPowerKey.screenOff;
++
++  /// Set it for the user.
++  void setPowerKey(SleepPowerKey value) => settings.setString('sleep.power_key', value.value);
++
++  /// Unset it, so a lower layer or the default applies.
++  void clearPowerKey() => settings.clear('sleep.power_key');
++
++  /// The device suspends when it sleeps. Off by default, as not every device resumes: sleep then locks and turns the screen off, and the system stays up. The OS sets it for devices that resume.
++  $core.bool get suspend => settings.getBool('sleep.suspend') ?? false;
++
++  /// Sleep once the screen has gone off and locked for being idle. Off, idle only locks and turns the screen off.
++  $core.bool get whenIdle => settings.getBool('sleep.when_idle') ?? true;
++
++  /// Set it for the user.
++  void setWhenIdle($core.bool value) => settings.setBool('sleep.when_idle', value);
++
++  /// Unset it, so a lower layer or the default applies.
++  void clearWhenIdle() => settings.clear('sleep.when_idle');
++}
++
+ /// A change in `org.mechanix.power`, with the key's new value in its type.
+ sealed class PowerSettingsChange<T> {
+   const PowerSettingsChange(this.value);
+@@ -118,6 +204,9 @@ sealed class PowerSettingsChange<T> {
+   static PowerSettingsChange? from($mx.Change change) => switch (change.key) {
+         'screen.keep_awake' => ScreenKeepAwakeChange(change.boolValue ?? false),
+         'screen.timeout' => ScreenTimeoutChange(change.intValue ?? 60),
++        'sleep.power_key' => SleepPowerKeyChange(SleepPowerKey.parse(change.stringValue) ?? SleepPowerKey.screenOff),
++        'sleep.suspend' => SleepSuspendChange(change.boolValue ?? false),
++        'sleep.when_idle' => SleepWhenIdleChange(change.boolValue ?? true),
+         _ => null,
+       };
+ 
+@@ -142,3 +231,27 @@ final class ScreenTimeoutChange extends PowerSettingsChange<$core.int> {
+   @$core.override
+   $core.String toString() => 'screen.timeout = $value';
+ }
++
++/// `sleep.power_key` changed.
++final class SleepPowerKeyChange extends PowerSettingsChange<SleepPowerKey> {
++  const SleepPowerKeyChange(super.value);
++
++  @$core.override
++  $core.String toString() => 'sleep.power_key = $value';
++}
++
++/// `sleep.suspend` changed.
++final class SleepSuspendChange extends PowerSettingsChange<$core.bool> {
++  const SleepSuspendChange(super.value);
++
++  @$core.override
++  $core.String toString() => 'sleep.suspend = $value';
++}
++
++/// `sleep.when_idle` changed.
++final class SleepWhenIdleChange extends PowerSettingsChange<$core.bool> {
++  const SleepWhenIdleChange(super.value);
++
++  @$core.override
++  $core.String toString() => 'sleep.when_idle = $value';
++}
+diff --git a/lib/l10n/app_en.arb b/lib/l10n/app_en.arb
+index 0ff8825..62156de 100644
+--- a/lib/l10n/app_en.arb
++++ b/lib/l10n/app_en.arb
+@@ -779,6 +779,15 @@
+   "developerSshHint": "Lets other computers sign in to this one. Changing it asks for an administrator's password.",
+   "developerNotAuthorized": "The setting was not changed.",
+   "developerSetFailed": "Failed to change the setting.",
++  "sleep": "Sleep",
++  "sleepPowerKey": "Power button",
++  "sleepPowerKeyHint": "What a press does while the screen is on. Holding it opens the power menu.",
++  "sleepPowerKeyScreenOff": "Turn off the screen",
++  "sleepPowerKeySleep": "Sleep",
++  "sleepWhenIdle": "Sleep when idle",
++  "sleepWhenIdleHint": "Sleeps once the screen has turned off and locked. Off, it only locks and turns the screen off, and apps keep running.",
++  "sleepNoSuspendHint": "This device doesn't suspend: sleeping locks it and turns the screen off.",
++  "sleepSetFailed": "Failed to change the sleep setting.",
+   "lockScreen": "Lock screen",
+   "lockScreenPin": "PIN",
+   "lockScreenPinOff": "Off",
+diff --git a/lib/l10n/app_localizations.dart b/lib/l10n/app_localizations.dart
+index 5e9c4f7..96cb31d 100644
+--- a/lib/l10n/app_localizations.dart
++++ b/lib/l10n/app_localizations.dart
+@@ -2236,6 +2236,60 @@ abstract class AppLocalizations {
+   /// **'Failed to change the setting.'**
+   String get developerSetFailed;
+ 
++  /// No description provided for @sleep.
++  ///
++  /// In en, this message translates to:
++  /// **'Sleep'**
++  String get sleep;
++
++  /// No description provided for @sleepPowerKey.
++  ///
++  /// In en, this message translates to:
++  /// **'Power button'**
++  String get sleepPowerKey;
++
++  /// No description provided for @sleepPowerKeyHint.
++  ///
++  /// In en, this message translates to:
++  /// **'What a press does while the screen is on. Holding it opens the power menu.'**
++  String get sleepPowerKeyHint;
++
++  /// No description provided for @sleepPowerKeyScreenOff.
++  ///
++  /// In en, this message translates to:
++  /// **'Turn off the screen'**
++  String get sleepPowerKeyScreenOff;
++
++  /// No description provided for @sleepPowerKeySleep.
++  ///
++  /// In en, this message translates to:
++  /// **'Sleep'**
++  String get sleepPowerKeySleep;
++
++  /// No description provided for @sleepWhenIdle.
++  ///
++  /// In en, this message translates to:
++  /// **'Sleep when idle'**
++  String get sleepWhenIdle;
++
++  /// No description provided for @sleepWhenIdleHint.
++  ///
++  /// In en, this message translates to:
++  /// **'Sleeps once the screen has turned off and locked. Off, it only locks and turns the screen off, and apps keep running.'**
++  String get sleepWhenIdleHint;
++
++  /// No description provided for @sleepNoSuspendHint.
++  ///
++  /// In en, this message translates to:
++  /// **'This device doesn\'t suspend: sleeping locks it and turns the screen off.'**
++  String get sleepNoSuspendHint;
++
++  /// No description provided for @sleepSetFailed.
++  ///
++  /// In en, this message translates to:
++  /// **'Failed to change the sleep setting.'**
++  String get sleepSetFailed;
++
+   /// No description provided for @lockScreen.
+   ///
+   /// In en, this message translates to:
+diff --git a/lib/l10n/app_localizations_en.dart b/lib/l10n/app_localizations_en.dart
+index 94b2de8..ad422af 100644
+--- a/lib/l10n/app_localizations_en.dart
++++ b/lib/l10n/app_localizations_en.dart
+@@ -1187,6 +1187,36 @@ class AppLocalizationsEn extends AppLocalizations {
+   @override
+   String get developerSetFailed => 'Failed to change the setting.';
+ 
++  @override
++  String get sleep => 'Sleep';
++
++  @override
++  String get sleepPowerKey => 'Power button';
++
++  @override
++  String get sleepPowerKeyHint =>
++      'What a press does while the screen is on. Holding it opens the power menu.';
++
++  @override
++  String get sleepPowerKeyScreenOff => 'Turn off the screen';
++
++  @override
++  String get sleepPowerKeySleep => 'Sleep';
++
++  @override
++  String get sleepWhenIdle => 'Sleep when idle';
++
++  @override
++  String get sleepWhenIdleHint =>
++      'Sleeps once the screen has turned off and locked. Off, it only locks and turns the screen off, and apps keep running.';
++
++  @override
++  String get sleepNoSuspendHint =>
++      'This device doesn\'t suspend: sleeping locks it and turns the screen off.';
++
++  @override
++  String get sleepSetFailed => 'Failed to change the sleep setting.';
++
+   @override
+   String get lockScreen => 'Lock screen';
+ 
+diff --git a/lib/main.dart b/lib/main.dart
+index 459639b..cd22501 100644
+--- a/lib/main.dart
++++ b/lib/main.dart
+@@ -23,6 +23,7 @@ import 'package:mechanix_settings/features/lighting/presentation/screens/lightin
+ import 'package:mechanix_settings/features/lock_screen/presentation/screens/lock_screen_screen.dart';
+ import 'package:mechanix_settings/features/controller/presentation/screens/controller_screen.dart';
+ import 'package:mechanix_settings/features/developer/presentation/screens/developer_screen.dart';
++import 'package:mechanix_settings/features/sleep/presentation/sleep_screen.dart';
+ import 'package:mechanix_settings/features/performance/presentation/screens/performance_screen.dart';
+ import 'package:mechanix_settings/l10n/app_localizations.dart';
+ import 'package:mechanix_settings/app_blocs.dart';
+@@ -125,6 +126,7 @@ class MechanixSettingsApp extends StatelessWidget {
+             AppRoutes.performance: (_) => const PerformanceScreen(),
+             AppRoutes.controller: (_) => const ControllerScreen(),
+             AppRoutes.developer: (_) => const DeveloperScreen(),
++            AppRoutes.sleep: (_) => const SleepScreen(),
+           },
+         );
+       },
+diff --git a/schema/org.mechanix.power.toml b/schema/org.mechanix.power.toml
+index 77a1208..5465a6c 100644
+--- a/schema/org.mechanix.power.toml
++++ b/schema/org.mechanix.power.toml
+@@ -19,3 +19,28 @@ type = "bool"
+ default = false
+ label = "Keep awake"
+ description = "The user keeps the screen on: it neither dims nor goes off for being idle, and the device doesn't sleep for it. Apps may still ask for the same on their own."
++
++[groups.sleep]
++label = "Sleep"
++order = 20
++
++[keys.sleep.power_key]
++type = "enum"
++values = ["screen-off", "sleep"]
++default = "screen-off"
++env = "MECHANIX_POWER_KEY"
++label = "Power button"
++description = "What a press of the power button does while the screen is on: lock and turn the screen off, with idle sleeping soon after, or sleep at once. Holding it opens the power menu."
++
++[keys.sleep.when_idle]
++type = "bool"
++default = true
++label = "Sleep when idle"
++description = "Sleep once the screen has gone off and locked for being idle. Off, idle only locks and turns the screen off."
++
++[keys.sleep.suspend]
++type = "bool"
++default = false
++managed = true
++label = "Suspend"
++description = "The device suspends when it sleeps. Off by default, as not every device resumes: sleep then locks and turns the screen off, and the system stays up. The OS sets it for devices that resume."
+diff --git a/test/features/sleep/sleep_repository_test.dart b/test/features/sleep/sleep_repository_test.dart
+new file mode 100644
+index 0000000..dd60aa4
+--- /dev/null
++++ b/test/features/sleep/sleep_repository_test.dart
+@@ -0,0 +1,31 @@
++import 'dart:io';
++
++import 'package:flutter_test/flutter_test.dart';
++import 'package:mechanix_settings/features/sleep/data/sleep_repository.dart';
++import 'package:mechanix_settings/generated/power.dart';
++import 'package:mxconfig_dart/testing.dart';
++
++void main() {
++  test('reads and writes mxpowerd\'s sleep keys', () async {
++    final dir = Directory.systemTemp.createTempSync('sleep-repo');
++    addTearDown(() => dir.deleteSync(recursive: true));
++    await useUserDir(dir.path);
++    final power = await PowerSettings.open();
++    final repo = SleepRepositoryImpl(open: () async => power);
++    addTearDown(repo.close);
++
++    var s = await repo.read();
++    expect(s.powerKey, SleepPowerKey.screenOff);
++    expect(s.whenIdle, isTrue);
++    expect(s.suspends, isFalse);
++
++    final changed = repo.changes().first;
++    await pumpEventQueue();
++    await repo.setPowerKey(SleepPowerKey.sleep);
++    await repo.setWhenIdle(false);
++    await changed.timeout(const Duration(seconds: 5));
++    s = await repo.read();
++    expect(s.powerKey, SleepPowerKey.sleep);
++    expect(s.whenIdle, isFalse);
++  });
++}
+diff --git a/test/features/sleep/sleep_test.dart b/test/features/sleep/sleep_test.dart
+new file mode 100644
+index 0000000..06cda9e
+--- /dev/null
++++ b/test/features/sleep/sleep_test.dart
+@@ -0,0 +1,114 @@
++import 'dart:async';
++
++import 'package:bloc_test/bloc_test.dart';
++import 'package:flutter/material.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:mechanix_settings/features/sleep/blocs/sleep_bloc.dart';
++import 'package:mechanix_settings/features/sleep/data/sleep_repository.dart';
++import 'package:mechanix_settings/features/sleep/presentation/sleep_screen.dart';
++import 'package:mechanix_settings/generated/power.dart';
++import 'package:mechanix_settings/l10n/app_localizations.dart';
++import 'package:mocktail/mocktail.dart';
++
++class MockSleepRepository extends Mock implements SleepRepository {}
++
++class MockSleepBloc extends MockBloc<SleepEvent, SleepState>
++    implements SleepBloc {}
++
++void main() {
++  late MockSleepRepository repo;
++  late StreamController<void> changes;
++
++  const settings = SleepSettings(
++    powerKey: SleepPowerKey.sleep,
++    whenIdle: true,
++    suspends: true,
++  );
++  final ready = const SleepState().withSettings(settings);
++
++  setUp(() {
++    repo = MockSleepRepository();
++    changes = StreamController<void>.broadcast();
++    when(() => repo.read()).thenAnswer((_) async => settings);
++    when(() => repo.changes()).thenAnswer((_) => changes.stream);
++    when(() => repo.writeFailures()).thenAnswer((_) => const Stream.empty());
++  });
++  tearDown(() => changes.close());
++
++  blocTest<SleepBloc, SleepState>(
++    'loads mxpowerd\'s sleep settings',
++    build: () => SleepBloc(repo),
++    act: (b) => b.add(const SleepStarted()),
++    expect: () => [ready],
++  );
++
++  blocTest<SleepBloc, SleepState>(
++    'a refused write goes back and says so',
++    build: () {
++      when(
++        () => repo.setWhenIdle(false),
++      ).thenThrow(const SleepWriteException());
++      return SleepBloc(repo);
++    },
++    seed: () => ready,
++    act: (b) => b.add(const SleepWhenIdleToggled(false)),
++    expect: () => [
++      ready.copyWith(whenIdle: false),
++      ready.copyWith(failed: true),
++    ],
++  );
++
++  test('follows changes made elsewhere', () async {
++    final bloc = SleepBloc(repo)..add(const SleepStarted());
++    addTearDown(bloc.close);
++    await pumpEventQueue();
++    when(() => repo.read()).thenAnswer(
++      (_) async => const SleepSettings(
++        powerKey: SleepPowerKey.screenOff,
++        whenIdle: false,
++        suspends: true,
++      ),
++    );
++    changes.add(null);
++    await pumpEventQueue();
++    expect(bloc.state.powerKey, SleepPowerKey.screenOff);
++    expect(bloc.state.whenIdle, isFalse);
++  });
++
++  Future<AppLocalizations> pump(WidgetTester tester, SleepBloc bloc) async {
++    await tester.pumpWidget(
++      MaterialApp(
++        localizationsDelegates: AppLocalizations.localizationsDelegates,
++        supportedLocales: AppLocalizations.supportedLocales,
++        home: BlocProvider<SleepBloc>.value(
++          value: bloc,
++          child: const SleepScreen(),
++        ),
++      ),
++    );
++    await tester.pumpAndSettle();
++    return AppLocalizations.of(tester.element(find.byType(SleepScreen)))!;
++  }
++
++  testWidgets('picks the power button action', (tester) async {
++    final bloc = MockSleepBloc();
++    when(() => bloc.state).thenReturn(ready);
++    final l10n = await pump(tester, bloc);
++    expect(find.text(l10n.sleepPowerKeySleep), findsOneWidget);
++    await tester.tap(find.byKey(const ValueKey('sleep_power_key')));
++    await tester.pumpAndSettle();
++    await tester.tap(find.byKey(const ValueKey('power_key_screen-off')));
++    await tester.pumpAndSettle();
++    verify(
++      () => bloc.add(const PowerKeySelected(SleepPowerKey.screenOff)),
++    ).called(1);
++  });
++
++  testWidgets('says when the device doesn\'t suspend', (tester) async {
++    final bloc = MockSleepBloc();
++    when(() => bloc.state).thenReturn(ready.copyWith(suspends: false));
++    final l10n = await pump(tester, bloc);
++    expect(find.text(l10n.sleepNoSuspendHint), findsOneWidget);
++  });
++}

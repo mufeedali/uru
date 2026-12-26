@@ -1,0 +1,198 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mufeed Ali <me@mufeed.dev>
+Date: Sat, 26 Dec 2026 16:12:22 +0530
+Subject: [PATCH] feat: power key and idle sleep as settings
+
+Add sleep.power_key and sleep.when_idle to org.mechanix.power, for the user (a settings app), and
+sleep.suspend as a managed key the OS sets for devices that resume. MECHANIX_POWER_KEY becomes the
+power key's env override and MECHANIX_SUSPEND=1 still turns suspending on, so existing drop-ins keep
+working. New keys need no schema version change.
+---
+ README.md                      |  8 +++---
+ schema/org.mechanix.power.toml | 25 ++++++++++++++++++
+ src/persist.rs                 | 46 ++++++++++++++++++++++++++++++++--
+ src/settings.rs                | 18 +++++++++----
+ 4 files changed, 85 insertions(+), 12 deletions(-)
+
+diff --git a/README.md b/README.md
+index 128cf2d..306a276 100644
+--- a/README.md
++++ b/README.md
+@@ -39,11 +39,9 @@ The mxconfig namespace `org.mechanix.power` (`schema/org.mechanix.power.toml`) h
+ 
+ - `screen.timeout`: seconds without input before the screen goes off (default 60, 10 to 1800). It dims a fifth of the timeout before, at most 7 s, and locks 5 s after.
+ - `screen.keep_awake`: the user's keep-awake, saved when it changes and applied at start.
+-
+-The rest come from the service's environment until the configuration has them (a drop-in for `mxpowerd.service`):
+-
+-- `MECHANIX_SUSPEND=1`: suspend when sleeping. Off by default, as not every device resumes: sleep then locks and turns the screen off, and the system stays up.
+-- `MECHANIX_POWER_KEY=sleep`: the key sleeps at once. Otherwise it locks and turns the screen off, and idle sleeps 10 s later.
++- `sleep.power_key`: `screen-off` (default) locks and turns the screen off, and idle sleeps 10 s later; `sleep` sleeps at once. `MECHANIX_POWER_KEY=sleep` in the service's environment overrides it.
++- `sleep.when_idle`: whether idle ends in sleep (default on). Off, idle only locks and turns the screen off.
++- `sleep.suspend`: suspend when sleeping. Off by default, as not every device resumes: sleep then locks and turns the screen off, and the system stays up. A managed key: the OS sets it in its vendor or admin file (`/usr/lib/mechanix/power/config.toml`) for a device that resumes. `MECHANIX_SUSPEND=1` in the service's environment also turns it on.
+ 
+ Idle has a profile per power source (UPower's `OnBattery`): the timeouts, the lock grace, and whether idle sleeps at all. Both are the same for now.
+ 
+diff --git a/schema/org.mechanix.power.toml b/schema/org.mechanix.power.toml
+index 77a1208..5465a6c 100644
+--- a/schema/org.mechanix.power.toml
++++ b/schema/org.mechanix.power.toml
+@@ -19,3 +19,28 @@ type = "bool"
+ default = false
+ label = "Keep awake"
+ description = "The user keeps the screen on: it neither dims nor goes off for being idle, and the device doesn't sleep for it. Apps may still ask for the same on their own."
++
++[groups.sleep]
++label = "Sleep"
++order = 20
++
++[keys.sleep.power_key]
++type = "enum"
++values = ["screen-off", "sleep"]
++default = "screen-off"
++env = "MECHANIX_POWER_KEY"
++label = "Power button"
++description = "What a press of the power button does while the screen is on: lock and turn the screen off, with idle sleeping soon after, or sleep at once. Holding it opens the power menu."
++
++[keys.sleep.when_idle]
++type = "bool"
++default = true
++label = "Sleep when idle"
++description = "Sleep once the screen has gone off and locked for being idle. Off, idle only locks and turns the screen off."
++
++[keys.sleep.suspend]
++type = "bool"
++default = false
++managed = true
++label = "Suspend"
++description = "The device suspends when it sleeps. Off by default, as not every device resumes: sleep then locks and turns the screen off, and the system stays up. The OS sets it for devices that resume."
+diff --git a/src/persist.rs b/src/persist.rs
+index 31d351c..a336e78 100644
+--- a/src/persist.rs
++++ b/src/persist.rs
+@@ -13,6 +13,11 @@
+ //!   key from anywhere else applies. The two only act on a difference, so
+ //!   a write coming back as a change does nothing.
+ //!
++//! - `sleep.power_key`, `sleep.when_idle`: what a press of the power key
++//!   does, and whether idle ends in sleep, on battery and on AC.
++//! - `sleep.suspend`: whether sleeping suspends, a managed key the OS sets
++//!   for devices that resume; `MECHANIX_SUSPEND=1` still turns it on.
++//!
+ //! If the namespace fails to open, the defaults stand and keep-awake isn't
+ //! saved.
+ 
+@@ -24,7 +29,7 @@ use config::prelude::*;
+ 
+ use crate::events::SetKeepAwake;
+ use crate::inhibit::KeepAwake;
+-use crate::settings::Settings;
++use crate::settings::{PowerKeyAction, Settings};
+ 
+ mod schema {
+     use config::mxconfig;
+@@ -33,7 +38,7 @@ mod schema {
+ }
+ 
+ use schema::PowerSettings;
+-use schema::power_settings::Change;
++use schema::power_settings::{Change, SleepPowerKey};
+ 
+ const KEEP_AWAKE: &str = "screen.keep_awake";
+ /// The timeout's bounds, as the schema has them: a value past them (from
+@@ -73,10 +78,17 @@ fn on_config(app: &mut App, ConfigEvent(event): &ConfigEvent<PowerSettings>) {
+             let screen = config.screen();
+             apply_timeout(app, screen.timeout());
+             apply_keep_awake(app, screen.keep_awake());
++            let sleep = config.sleep();
++            apply_power_key(app, sleep.power_key());
++            apply_sleep_when_idle(app, sleep.when_idle());
++            apply_suspend(app, sleep.suspend());
+         }
+         Event::Changed(change) => match change {
+             Change::ScreenTimeout(secs) => apply_timeout(app, *secs),
+             Change::ScreenKeepAwake(on) => apply_keep_awake(app, *on),
++            Change::SleepPowerKey(action) => apply_power_key(app, *action),
++            Change::SleepWhenIdle(on) => apply_sleep_when_idle(app, *on),
++            Change::SleepSuspend(on) => apply_suspend(app, *on),
+         },
+         Event::OpenFailed(e) => {
+             eprintln!("mxpowerd: settings did not open, the defaults stand: {e}");
+@@ -112,6 +124,36 @@ fn apply_timeout(app: &mut App, secs: i64) {
+     }
+ }
+ 
++fn apply_power_key(app: &mut App, action: SleepPowerKey) {
++    let action = match action {
++        SleepPowerKey::ScreenOff => PowerKeyAction::TurnOffScreen,
++        SleepPowerKey::Sleep => PowerKeyAction::Sleep,
++    };
++    if app.resource::<Settings>().power_key != action {
++        app.resource_mut::<Settings>().power_key = action;
++    }
++}
++
++fn apply_sleep_when_idle(app: &mut App, on: bool) {
++    let differs = {
++        let s = app.resource::<Settings>();
++        s.battery.sleep_when_idle != on || s.ac.sleep_when_idle != on
++    };
++    if differs {
++        let mut s = app.resource_mut::<Settings>();
++        s.battery.sleep_when_idle = on;
++        s.ac.sleep_when_idle = on;
++    }
++}
++
++/// The environment's `MECHANIX_SUSPEND=1` stands over a setting that's off.
++fn apply_suspend(app: &mut App, on: bool) {
++    let on = on || Settings::suspend_from_env();
++    if app.resource::<Settings>().suspend != on {
++        app.resource_mut::<Settings>().suspend = on;
++    }
++}
++
+ fn apply_keep_awake(app: &mut App, on: bool) {
+     app.resource_mut::<Saved>().last_user = on;
+     if app.resource::<KeepAwake>().user != on {
+diff --git a/src/settings.rs b/src/settings.rs
+index fe3dd77..f51d035 100644
+--- a/src/settings.rs
++++ b/src/settings.rs
+@@ -1,11 +1,14 @@
+-//! What the policy ([`crate::policy`]) works from. Plain values for now,
+-//! from the service's environment until the configuration has them:
++//! What the policy ([`crate::policy`]) works from: the defaults and the
++//! environment's overrides, then the user's settings as they open and change
++//! ([`crate::persist`]):
+ //!
+ //! - `MECHANIX_SUSPEND=1`: the device suspends when it sleeps. Off by
+ //!   default, as not every device resumes: sleep then locks and turns the
+-//!   screen off, and the system stays up.
++//!   screen off, and the system stays up. The `sleep.suspend` setting does
++//!   the same.
+ //! - `MECHANIX_POWER_KEY=sleep`: the key sleeps at once; otherwise it locks
+-//!   and turns the screen off, and idle sleeps soon after.
++//!   and turns the screen off, and idle sleeps soon after. It overrides the
++//!   `sleep.power_key` setting.
+ //!
+ //! Idle has one [`Profile`] per power source. Both are the same for now;
+ //! they are separate so that on AC can differ later without touching the
+@@ -81,11 +84,16 @@ impl Default for Settings {
+ }
+ 
+ impl Settings {
++    /// Whether the environment turns suspending on.
++    pub fn suspend_from_env() -> bool {
++        std::env::var("MECHANIX_SUSPEND").as_deref() == Ok("1")
++    }
++
+     /// The defaults, with the environment's overrides.
+     pub fn from_env() -> Settings {
+         let var = |name| std::env::var(name).ok();
+         Settings {
+-            suspend: var("MECHANIX_SUSPEND").as_deref() == Some("1"),
++            suspend: Settings::suspend_from_env(),
+             power_key: match var("MECHANIX_POWER_KEY").as_deref() {
+                 Some("sleep") => PowerKeyAction::Sleep,
+                 _ => PowerKeyAction::default(),

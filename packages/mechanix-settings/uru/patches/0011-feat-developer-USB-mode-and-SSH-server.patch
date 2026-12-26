@@ -1,0 +1,1065 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mufeed Ali <me@mufeed.dev>
+Date: Sat, 26 Dec 2026 16:10:55 +0530
+Subject: [PATCH 11/12] feat(developer): USB mode and SSH server
+
+A Developer page: the USB mode through usb_moded's D-Bus API (served by usb-signaller and usb_moded;
+network/SSH, file transfer, tethering, charging only), switched until the next boot, and the SSH
+server on or off through systemd's D-Bus API, enabled and started together, which polkit has an
+administrator confirm. Each part shows only when its service exists.
+---
+ lib/app_blocs.dart                            |   7 +
+ lib/app_repositories.dart                     |   4 +
+ lib/core/constants/app_routes.dart            |   1 +
+ .../developer/blocs/developer_bloc.dart       | 156 +++++++++++++
+ .../repositories/developer_repository.dart    |  94 ++++++++
+ .../data/services/developer_service.dart      | 133 +++++++++++
+ .../screens/developer_screen.dart             | 152 +++++++++++++
+ .../screens/settings_menu_screen.dart         |  13 ++
+ lib/l10n/app_en.arb                           |  12 +
+ lib/l10n/app_localizations.dart               |  72 ++++++
+ lib/l10n/app_localizations_en.dart            |  38 ++++
+ lib/main.dart                                 |   2 +
+ test/features/developer/developer_test.dart   | 213 ++++++++++++++++++
+ 13 files changed, 897 insertions(+)
+ create mode 100644 lib/features/developer/blocs/developer_bloc.dart
+ create mode 100644 lib/features/developer/data/repositories/developer_repository.dart
+ create mode 100644 lib/features/developer/data/services/developer_service.dart
+ create mode 100644 lib/features/developer/presentation/screens/developer_screen.dart
+ create mode 100644 test/features/developer/developer_test.dart
+
+diff --git a/lib/app_blocs.dart b/lib/app_blocs.dart
+index 733d3c4..7431ddd 100644
+--- a/lib/app_blocs.dart
++++ b/lib/app_blocs.dart
+@@ -25,6 +25,8 @@ import 'package:mechanix_settings/features/lock_screen/blocs/lock_screen_event.d
+ import 'package:mechanix_settings/features/lock_screen/data/repositories/lock_screen_repository.dart';
+ import 'package:mechanix_settings/features/controller/blocs/controller_bloc.dart';
+ import 'package:mechanix_settings/features/controller/data/repositories/controller_repository.dart';
++import 'package:mechanix_settings/features/developer/blocs/developer_bloc.dart';
++import 'package:mechanix_settings/features/developer/data/repositories/developer_repository.dart';
+ import 'package:mechanix_settings/features/performance/blocs/performance_bloc.dart';
+ import 'package:mechanix_settings/features/performance/blocs/performance_event.dart';
+ import 'package:mechanix_settings/features/performance/data/repositories/performance_repository.dart';
+@@ -111,6 +113,11 @@ class AppBlocs extends StatelessWidget {
+               ControllerBloc(context.read<ControllerRepository>())
+                 ..add(const ControllerStarted()),
+         ),
++        BlocProvider<DeveloperBloc>(
++          create: (context) =>
++              DeveloperBloc(context.read<DeveloperRepository>())
++                ..add(const DeveloperStarted()),
++        ),
+         BlocProvider<LockScreenBloc>(
+           create: (context) =>
+               LockScreenBloc(context.read<LockScreenRepository>())
+diff --git a/lib/app_repositories.dart b/lib/app_repositories.dart
+index 9db8249..94b2c35 100644
+--- a/lib/app_repositories.dart
++++ b/lib/app_repositories.dart
+@@ -17,6 +17,7 @@ import 'package:mechanix_settings/features/lock_screen/data/repositories/lock_sc
+ import 'package:mechanix_settings/features/lock_screen/data/repositories/lock_screen_repository_impl.dart';
+ import 'package:mechanix_settings/features/controller/data/repositories/controller_repository.dart';
+ import 'package:mechanix_settings/features/controller/data/repositories/controller_repository_impl.dart';
++import 'package:mechanix_settings/features/developer/data/repositories/developer_repository.dart';
+ import 'package:mechanix_settings/features/performance/data/repositories/performance_repository.dart';
+ import 'package:mechanix_settings/features/performance/data/repositories/performance_repository_impl.dart';
+ import 'package:mechanix_settings/features/language/data/repositories/language_repository_impl.dart';
+@@ -71,6 +72,9 @@ class AppRepositories extends StatelessWidget {
+         RepositoryProvider<ControllerRepository>(
+           create: (_) => ControllerRepositoryImpl(),
+         ),
++        RepositoryProvider<DeveloperRepository>(
++          create: (_) => DeveloperRepositoryImpl(),
++        ),
+       ],
+       child: child,
+     );
+diff --git a/lib/core/constants/app_routes.dart b/lib/core/constants/app_routes.dart
+index 51e04fc..e46c9c5 100644
+--- a/lib/core/constants/app_routes.dart
++++ b/lib/core/constants/app_routes.dart
+@@ -9,5 +9,6 @@ class AppRoutes {
+   static const lockScreen = '/lock-screen';
+   static const performance = '/performance';
+   static const controller = '/controller';
++  static const developer = '/developer';
+ }
+ 
+diff --git a/lib/features/developer/blocs/developer_bloc.dart b/lib/features/developer/blocs/developer_bloc.dart
+new file mode 100644
+index 0000000..e58b5eb
+--- /dev/null
++++ b/lib/features/developer/blocs/developer_bloc.dart
+@@ -0,0 +1,156 @@
++import 'package:equatable/equatable.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
++import 'package:mechanix_settings/core/utils/app_logger.dart';
++import 'package:mechanix_settings/features/developer/data/repositories/developer_repository.dart';
++
++sealed class DeveloperEvent extends Equatable {
++  const DeveloperEvent();
++
++  @override
++  List<Object?> get props => [];
++}
++
++class DeveloperStarted extends DeveloperEvent {
++  const DeveloperStarted();
++}
++
++class UsbModeSelected extends DeveloperEvent {
++  final String mode;
++  const UsbModeSelected(this.mode);
++
++  @override
++  List<Object?> get props => [mode];
++}
++
++class SshToggled extends DeveloperEvent {
++  final bool on;
++  const SshToggled(this.on);
++
++  @override
++  List<Object?> get props => [on];
++}
++
++class DeveloperState extends Equatable {
++  final bool loaded;
++
++  /// Null without usb_moded.
++  final List<String>? usbModes;
++  final String? usbMode;
++  final bool sshAvailable;
++  final bool sshEnabled;
++
++  /// An SSH change is waiting on the password prompt.
++  final bool sshBusy;
++  final DeveloperError? error;
++
++  const DeveloperState({
++    this.loaded = false,
++    this.usbModes,
++    this.usbMode,
++    this.sshAvailable = false,
++    this.sshEnabled = false,
++    this.sshBusy = false,
++    this.error,
++  });
++
++  DeveloperState copyWith({
++    bool? loaded,
++    List<String>? usbModes,
++    String? usbMode,
++    bool? sshAvailable,
++    bool? sshEnabled,
++    bool? sshBusy,
++    DeveloperError? error,
++  }) => DeveloperState(
++    loaded: loaded ?? this.loaded,
++    usbModes: usbModes ?? this.usbModes,
++    usbMode: usbMode ?? this.usbMode,
++    sshAvailable: sshAvailable ?? this.sshAvailable,
++    sshEnabled: sshEnabled ?? this.sshEnabled,
++    sshBusy: sshBusy ?? this.sshBusy,
++    error: error,
++  );
++
++  @override
++  List<Object?> get props => [
++    loaded,
++    usbModes,
++    usbMode,
++    sshAvailable,
++    sshEnabled,
++    sshBusy,
++    error,
++  ];
++}
++
++class DeveloperBloc extends Bloc<DeveloperEvent, DeveloperState> {
++  final DeveloperRepository _repository;
++
++  DeveloperBloc(this._repository) : super(const DeveloperState()) {
++    on<DeveloperStarted>(_onStarted);
++    on<UsbModeSelected>(_onUsbMode);
++    on<SshToggled>(_onSsh);
++  }
++
++  Future<void> _onStarted(
++    DeveloperStarted event,
++    Emitter<DeveloperState> emit,
++  ) async {
++    final modes = await _repository.usbModes();
++    final sshAvailable = await _repository.sshAvailable();
++    String? mode;
++    bool ssh = false;
++    try {
++      if (modes != null) mode = await _repository.usbMode();
++      if (sshAvailable) ssh = await _repository.sshEnabled();
++    } on DeveloperException catch (e) {
++      AppLogger.e("DeveloperBloc: reading state: ${e.error}");
++    }
++    emit(
++      state.copyWith(
++        loaded: true,
++        usbModes: modes,
++        usbMode: mode,
++        sshAvailable: sshAvailable,
++        sshEnabled: ssh,
++      ),
++    );
++    if (modes == null) return;
++    await emit.onEach<void>(
++      _repository.usbChanges(),
++      onData: (_) async {
++        try {
++          final mode = await _repository.usbMode();
++          emit(state.copyWith(usbMode: mode));
++        } on DeveloperException {
++          // Keep what is shown; the next event retries.
++        }
++      },
++      onError: (e, stack) =>
++          AppLogger.e("DeveloperBloc: USB events", error: e, stack: stack),
++    );
++  }
++
++  Future<void> _onUsbMode(
++    UsbModeSelected event,
++    Emitter<DeveloperState> emit,
++  ) async {
++    final before = state.usbMode;
++    emit(state.copyWith(usbMode: event.mode));
++    try {
++      await _repository.setUsbMode(event.mode);
++    } on DeveloperException catch (e) {
++      emit(state.copyWith(usbMode: before, error: e.error));
++    }
++  }
++
++  Future<void> _onSsh(SshToggled event, Emitter<DeveloperState> emit) async {
++    emit(state.copyWith(sshBusy: true));
++    try {
++      await _repository.setSshEnabled(event.on);
++      emit(state.copyWith(sshBusy: false, sshEnabled: event.on));
++    } on DeveloperException catch (e) {
++      emit(state.copyWith(sshBusy: false, error: e.error));
++    }
++  }
++}
+diff --git a/lib/features/developer/data/repositories/developer_repository.dart b/lib/features/developer/data/repositories/developer_repository.dart
+new file mode 100644
+index 0000000..2b46902
+--- /dev/null
++++ b/lib/features/developer/data/repositories/developer_repository.dart
+@@ -0,0 +1,94 @@
++import 'package:dbus/dbus.dart';
++import 'package:mechanix_settings/core/utils/app_logger.dart';
++import 'package:mechanix_settings/features/developer/data/services/developer_service.dart';
++
++/// Why a developer setting didn't change.
++enum DeveloperError { notAuthorized, failed }
++
++class DeveloperException implements Exception {
++  final DeveloperError error;
++  const DeveloperException(this.error);
++}
++
++abstract class DeveloperRepository {
++  /// The USB modes offered; null without usb_moded.
++  Future<List<String>?> usbModes();
++  Future<String> usbMode();
++  Future<void> setUsbMode(String mode);
++  Stream<void> usbChanges();
++
++  /// Whether the device has an SSH server.
++  Future<bool> sshAvailable();
++  Future<bool> sshEnabled();
++  Future<void> setSshEnabled(bool on);
++
++  Future<void> close();
++}
++
++class DeveloperRepositoryImpl implements DeveloperRepository {
++  final DBusClient _bus;
++  final UsbModeService _usb;
++  final SshService _ssh;
++
++  DeveloperRepositoryImpl._(this._bus)
++    : _usb = UsbModeService(_bus),
++      _ssh = SshService(_bus);
++
++  factory DeveloperRepositoryImpl({DBusClient? bus}) =>
++      DeveloperRepositoryImpl._(bus ?? DBusClient.system());
++
++  Future<T> _guard<T>(String what, Future<T> Function() action) async {
++    try {
++      return await action();
++    } on DBusAccessDeniedException {
++      throw const DeveloperException(DeveloperError.notAuthorized);
++    } on DBusMethodResponseException catch (e) {
++      if (e.errorName ==
++          'org.freedesktop.DBus.Error.InteractiveAuthorizationRequired') {
++        throw const DeveloperException(DeveloperError.notAuthorized);
++      }
++      AppLogger.e("Failed to $what: ${e.errorName}");
++      throw const DeveloperException(DeveloperError.failed);
++    }
++  }
++
++  @override
++  Future<List<String>?> usbModes() async {
++    try {
++      return await _usb.modes();
++    } catch (e, stack) {
++      AppLogger.e("No USB mode service", error: e, stack: stack);
++      return null;
++    }
++  }
++
++  @override
++  Future<String> usbMode() => _guard('read the USB mode', _usb.current);
++
++  @override
++  Future<void> setUsbMode(String mode) =>
++      _guard('set the USB mode', () => _usb.set(mode));
++
++  @override
++  Stream<void> usbChanges() => _usb.changes();
++
++  @override
++  Future<bool> sshAvailable() async {
++    try {
++      return await _ssh.available();
++    } catch (e, stack) {
++      AppLogger.e("Failed to look for sshd", error: e, stack: stack);
++      return false;
++    }
++  }
++
++  @override
++  Future<bool> sshEnabled() => _guard('read SSH', _ssh.active);
++
++  @override
++  Future<void> setSshEnabled(bool on) =>
++      _guard('change SSH', () => _ssh.setEnabled(on));
++
++  @override
++  Future<void> close() => _bus.close();
++}
+diff --git a/lib/features/developer/data/services/developer_service.dart b/lib/features/developer/data/services/developer_service.dart
+new file mode 100644
+index 0000000..958cbff
+--- /dev/null
++++ b/lib/features/developer/data/services/developer_service.dart
+@@ -0,0 +1,133 @@
++import 'package:dbus/dbus.dart';
++
++/// The USB mode, through usb_moded's D-Bus API (usb-signaller and usb_moded
++/// both serve it): what the device is to a computer it's plugged into.
++class UsbModeService {
++  static const String busName = 'com.meego.usb_moded';
++  static const String objectPath = '/com/meego/usb_moded';
++  static const String interface = 'com.meego.usb_moded';
++
++  final DBusClient _bus;
++  UsbModeService(this._bus);
++
++  DBusRemoteObject get _remote =>
++      DBusRemoteObject(_bus, name: busName, path: DBusObjectPath(objectPath));
++
++  Future<String> _string(
++    String method, [
++    List<DBusValue> args = const [],
++  ]) async {
++    final reply = await _remote.callMethod(
++      interface,
++      method,
++      args,
++      replySignature: DBusSignature('s'),
++    );
++    return reply.returnValues.first.asString();
++  }
++
++  /// The modes the device offers; null without usb_moded.
++  Future<List<String>?> modes() async {
++    try {
++      final list = await _string('get_modes');
++      return [
++        for (final m in list.split(','))
++          if (m.trim().isNotEmpty) m.trim(),
++      ];
++    } on DBusServiceUnknownException {
++      return null;
++    }
++  }
++
++  Future<String> current() => _string('mode_request');
++
++  /// Switches now; the configured default comes back at the next boot.
++  Future<void> set(String mode) => _string('set_mode', [DBusString(mode)]);
++
++  /// The mode as it changes (usb_moded's event signal carries mode names
++  /// among cable events).
++  Stream<void> changes() => DBusRemoteObjectSignalStream(
++    object: _remote,
++    interface: interface,
++    name: 'sig_usb_event_ind',
++  ).map((_) {});
++}
++
++/// The SSH server, through systemd's D-Bus API; changing it asks for an
++/// administrator's password through polkit.
++class SshService {
++  static const String unit = 'sshd.service';
++  static const _systemd = 'org.freedesktop.systemd1';
++  static const _manager = 'org.freedesktop.systemd1.Manager';
++  static const _unitIface = 'org.freedesktop.systemd1.Unit';
++
++  final DBusClient _bus;
++  SshService(this._bus);
++
++  DBusRemoteObject get _systemdManager => DBusRemoteObject(
++    _bus,
++    name: _systemd,
++    path: DBusObjectPath('/org/freedesktop/systemd1'),
++  );
++
++  /// Whether sshd is installed.
++  Future<bool> available() async {
++    try {
++      await _systemdManager.callMethod(_manager, 'GetUnitFileState', [
++        const DBusString(unit),
++      ], replySignature: DBusSignature('s'));
++      return true;
++    } on DBusMethodResponseException {
++      return false;
++    }
++  }
++
++  /// Running now; the toggle also keeps it across restarts.
++  Future<bool> active() async {
++    final reply = await _systemdManager.callMethod(_manager, 'LoadUnit', [
++      const DBusString(unit),
++    ], replySignature: DBusSignature('o'));
++    final path = reply.returnValues.first.asObjectPath();
++    final state = await DBusRemoteObject(
++      _bus,
++      name: _systemd,
++      path: path,
++    ).getProperty(_unitIface, 'ActiveState', signature: DBusSignature('s'));
++    return state.asString() == 'active';
++  }
++
++  Future<void> setEnabled(bool on) async {
++    final files = DBusArray.string([unit]);
++    if (on) {
++      await _systemdManager.callMethod(
++        _manager,
++        'EnableUnitFiles',
++        [files, const DBusBoolean(false), const DBusBoolean(false)],
++        replySignature: DBusSignature('ba(sss)'),
++        allowInteractiveAuthorization: true,
++      );
++      await _systemdManager.callMethod(
++        _manager,
++        'StartUnit',
++        [const DBusString(unit), const DBusString('replace')],
++        replySignature: DBusSignature('o'),
++        allowInteractiveAuthorization: true,
++      );
++    } else {
++      await _systemdManager.callMethod(
++        _manager,
++        'DisableUnitFiles',
++        [files, const DBusBoolean(false)],
++        replySignature: DBusSignature('a(sss)'),
++        allowInteractiveAuthorization: true,
++      );
++      await _systemdManager.callMethod(
++        _manager,
++        'StopUnit',
++        [const DBusString(unit), const DBusString('replace')],
++        replySignature: DBusSignature('o'),
++        allowInteractiveAuthorization: true,
++      );
++    }
++  }
++}
+diff --git a/lib/features/developer/presentation/screens/developer_screen.dart b/lib/features/developer/presentation/screens/developer_screen.dart
+new file mode 100644
+index 0000000..828c9ab
+--- /dev/null
++++ b/lib/features/developer/presentation/screens/developer_screen.dart
+@@ -0,0 +1,152 @@
++import 'package:flutter/material.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
++import 'package:mechanix_settings/core/constants/icons.dart';
++import 'package:mechanix_settings/core/widgets/selection_sheet.dart';
++import 'package:mechanix_settings/features/developer/blocs/developer_bloc.dart';
++import 'package:mechanix_settings/features/developer/data/repositories/developer_repository.dart';
++import 'package:mechanix_settings/l10n/app_localizations.dart';
++import 'package:widgets/widgets.dart';
++
++const _tilePadding = EdgeInsets.symmetric(vertical: 18, horizontal: 24);
++
++class DeveloperScreen extends StatelessWidget {
++  const DeveloperScreen({super.key});
++
++  /// usb_moded's mode names, as words; an unknown one as itself.
++  static String usbModeName(AppLocalizations l10n, String mode) =>
++      switch (mode) {
++        'developer_mode' => l10n.developerUsbNetwork,
++        'tethering_mode' => l10n.developerUsbTethering,
++        'mtp_mode' || 'mtp_ffs_mode' => l10n.developerUsbFiles,
++        'charging_only' => l10n.developerUsbCharging,
++        'host_mode' => l10n.developerUsbHost,
++        _ => mode,
++      };
++
++  void _pickUsbMode(BuildContext context, DeveloperState state) {
++    final l10n = AppLocalizations.of(context)!;
++    final bloc = context.read<DeveloperBloc>();
++    MechanixBottomSheet.showModal<void>(
++      context: context,
++      showDragHandle: true,
++      builder: (sheet) => SelectionSheet(
++        title: l10n.developerUsbMode,
++        message: l10n.developerUsbModeHint,
++        options: [
++          for (final mode in state.usbModes!)
++            SelectionOption(
++              key: ValueKey('usb_mode_$mode'),
++              label: usbModeName(l10n, mode),
++              isSelected: mode == state.usbMode,
++              onSelect: () {
++                bloc.add(UsbModeSelected(mode));
++                Navigator.of(sheet).pop();
++              },
++            ),
++        ],
++      ),
++    );
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    final l10n = AppLocalizations.of(context)!;
++    final theme = Theme.of(context);
++
++    return BlocListener<DeveloperBloc, DeveloperState>(
++      listenWhen: (a, b) => b.error != null && a.error != b.error,
++      listener: (context, state) => ScaffoldMessenger.of(context).showSnackBar(
++        SnackBar(
++          content: Text(
++            state.error == DeveloperError.notAuthorized
++                ? l10n.developerNotAuthorized
++                : l10n.developerSetFailed,
++          ),
++        ),
++      ),
++      child: Scaffold(
++        backgroundColor: theme.colorScheme.surfaceContainerLowest,
++        appBar: MechanixAppBar.small(
++          primary: false,
++          leading: MechanixIconButton.standard(
++            size: IconButtonSize.small,
++            icon: ImageIcon(
++              const AssetImage(SettingIcons.back),
++              color: theme.colorScheme.onSurface,
++            ),
++            onPressed: () => Navigator.pop(context),
++          ),
++          titleSpacing: 0,
++          leadingWidth: 48,
++          title: Text(
++            l10n.developer.toUpperCase(),
++            style: theme.textTheme.headlineSmall!.copyWith(
++              color: theme.colorScheme.onSurface,
++            ),
++          ),
++          backgroundColor: Colors.transparent,
++        ),
++        body: BlocBuilder<DeveloperBloc, DeveloperState>(
++          builder: (context, state) {
++            if (!state.loaded) {
++              return const Center(child: CircularProgressIndicator());
++            }
++            final bloc = context.read<DeveloperBloc>();
++            return SingleChildScrollView(
++              child: Column(
++                spacing: 8,
++                crossAxisAlignment: CrossAxisAlignment.start,
++                children: [
++                  if (state.usbModes != null)
++                    MechanixListTile(
++                      key: const ValueKey('developer_usb_mode'),
++                      contentPadding: _tilePadding,
++                      labelText: l10n.developerUsbMode,
++                      onTap: () => _pickUsbMode(context, state),
++                      trailingWidgets: [
++                        Text(
++                          state.usbMode == null
++                              ? ''
++                              : usbModeName(l10n, state.usbMode!),
++                          style: theme.textTheme.titleMedium?.copyWith(
++                            color: theme.colorScheme.onSurfaceVariant,
++                          ),
++                        ),
++                      ],
++                    ),
++                  if (state.sshAvailable)
++                    MechanixListTile(
++                      contentPadding: _tilePadding,
++                      labelText: l10n.developerSsh,
++                      onTap: state.sshBusy
++                          ? null
++                          : () => bloc.add(SshToggled(!state.sshEnabled)),
++                      trailingWidgets: [
++                        MechanixSwitch(
++                          key: const ValueKey('developer_ssh'),
++                          value: state.sshEnabled,
++                          onChanged: state.sshBusy
++                              ? null
++                              : (v) => bloc.add(SshToggled(v)),
++                        ),
++                      ],
++                    ),
++                  if (state.sshAvailable)
++                    Padding(
++                      padding: const EdgeInsets.symmetric(horizontal: 24),
++                      child: Text(
++                        l10n.developerSshHint,
++                        style: theme.textTheme.bodyMedium?.copyWith(
++                          color: theme.colorScheme.onSurfaceVariant,
++                        ),
++                      ),
++                    ),
++                ],
++              ),
++            );
++          },
++        ),
++      ),
++    );
++  }
++}
+diff --git a/lib/features/settings_menu/presentation/screens/settings_menu_screen.dart b/lib/features/settings_menu/presentation/screens/settings_menu_screen.dart
+index bd78219..08b3bd2 100644
+--- a/lib/features/settings_menu/presentation/screens/settings_menu_screen.dart
++++ b/lib/features/settings_menu/presentation/screens/settings_menu_screen.dart
+@@ -246,6 +246,19 @@ class SettingsMenuScreenState extends State<SettingsMenuScreen> {
+                     },
+                   ),
+ 
++                  SectionItem(
++                    title: AppLocalizations.of(context)!.developer,
++                    titleStyle: Theme.of(context).textTheme.bodyLarge,
++                    leading: const Icon(
++                      Icons.developer_mode_outlined,
++                      size: 24,
++                      color: AppColors.onSurfaceVariant,
++                    ),
++                    onTap: () {
++                      Navigator.of(context).pushNamed(AppRoutes.developer);
++                    },
++                  ),
++
+                   SectionItem(
+                     title: AppLocalizations.of(context)!.about,
+                     titleStyle: Theme.of(context).textTheme.bodyLarge,
+diff --git a/lib/l10n/app_en.arb b/lib/l10n/app_en.arb
+index 50f81da..0ff8825 100644
+--- a/lib/l10n/app_en.arb
++++ b/lib/l10n/app_en.arb
+@@ -767,6 +767,18 @@
+   "controllerDs5": "DualSense",
+   "controllerDs5Hint": "Adds motion controls (gyro) and a touchpad.",
+   "controllerSetFailed": "Failed to change the controller type.",
++  "developer": "Developer",
++  "developerUsbMode": "USB mode",
++  "developerUsbModeHint": "What this device is to a computer it's plugged into, until it restarts.",
++  "developerUsbNetwork": "Network (SSH)",
++  "developerUsbTethering": "Share internet",
++  "developerUsbFiles": "File transfer",
++  "developerUsbCharging": "Charging only",
++  "developerUsbHost": "USB host",
++  "developerSsh": "SSH server",
++  "developerSshHint": "Lets other computers sign in to this one. Changing it asks for an administrator's password.",
++  "developerNotAuthorized": "The setting was not changed.",
++  "developerSetFailed": "Failed to change the setting.",
+   "lockScreen": "Lock screen",
+   "lockScreenPin": "PIN",
+   "lockScreenPinOff": "Off",
+diff --git a/lib/l10n/app_localizations.dart b/lib/l10n/app_localizations.dart
+index 4c1ae2e..5e9c4f7 100644
+--- a/lib/l10n/app_localizations.dart
++++ b/lib/l10n/app_localizations.dart
+@@ -2164,6 +2164,78 @@ abstract class AppLocalizations {
+   /// **'Failed to change the controller type.'**
+   String get controllerSetFailed;
+ 
++  /// No description provided for @developer.
++  ///
++  /// In en, this message translates to:
++  /// **'Developer'**
++  String get developer;
++
++  /// No description provided for @developerUsbMode.
++  ///
++  /// In en, this message translates to:
++  /// **'USB mode'**
++  String get developerUsbMode;
++
++  /// No description provided for @developerUsbModeHint.
++  ///
++  /// In en, this message translates to:
++  /// **'What this device is to a computer it\'s plugged into, until it restarts.'**
++  String get developerUsbModeHint;
++
++  /// No description provided for @developerUsbNetwork.
++  ///
++  /// In en, this message translates to:
++  /// **'Network (SSH)'**
++  String get developerUsbNetwork;
++
++  /// No description provided for @developerUsbTethering.
++  ///
++  /// In en, this message translates to:
++  /// **'Share internet'**
++  String get developerUsbTethering;
++
++  /// No description provided for @developerUsbFiles.
++  ///
++  /// In en, this message translates to:
++  /// **'File transfer'**
++  String get developerUsbFiles;
++
++  /// No description provided for @developerUsbCharging.
++  ///
++  /// In en, this message translates to:
++  /// **'Charging only'**
++  String get developerUsbCharging;
++
++  /// No description provided for @developerUsbHost.
++  ///
++  /// In en, this message translates to:
++  /// **'USB host'**
++  String get developerUsbHost;
++
++  /// No description provided for @developerSsh.
++  ///
++  /// In en, this message translates to:
++  /// **'SSH server'**
++  String get developerSsh;
++
++  /// No description provided for @developerSshHint.
++  ///
++  /// In en, this message translates to:
++  /// **'Lets other computers sign in to this one. Changing it asks for an administrator\'s password.'**
++  String get developerSshHint;
++
++  /// No description provided for @developerNotAuthorized.
++  ///
++  /// In en, this message translates to:
++  /// **'The setting was not changed.'**
++  String get developerNotAuthorized;
++
++  /// No description provided for @developerSetFailed.
++  ///
++  /// In en, this message translates to:
++  /// **'Failed to change the setting.'**
++  String get developerSetFailed;
++
+   /// No description provided for @lockScreen.
+   ///
+   /// In en, this message translates to:
+diff --git a/lib/l10n/app_localizations_en.dart b/lib/l10n/app_localizations_en.dart
+index 2cbfc7a..94b2de8 100644
+--- a/lib/l10n/app_localizations_en.dart
++++ b/lib/l10n/app_localizations_en.dart
+@@ -1149,6 +1149,44 @@ class AppLocalizationsEn extends AppLocalizations {
+   @override
+   String get controllerSetFailed => 'Failed to change the controller type.';
+ 
++  @override
++  String get developer => 'Developer';
++
++  @override
++  String get developerUsbMode => 'USB mode';
++
++  @override
++  String get developerUsbModeHint =>
++      'What this device is to a computer it\'s plugged into, until it restarts.';
++
++  @override
++  String get developerUsbNetwork => 'Network (SSH)';
++
++  @override
++  String get developerUsbTethering => 'Share internet';
++
++  @override
++  String get developerUsbFiles => 'File transfer';
++
++  @override
++  String get developerUsbCharging => 'Charging only';
++
++  @override
++  String get developerUsbHost => 'USB host';
++
++  @override
++  String get developerSsh => 'SSH server';
++
++  @override
++  String get developerSshHint =>
++      'Lets other computers sign in to this one. Changing it asks for an administrator\'s password.';
++
++  @override
++  String get developerNotAuthorized => 'The setting was not changed.';
++
++  @override
++  String get developerSetFailed => 'Failed to change the setting.';
++
+   @override
+   String get lockScreen => 'Lock screen';
+ 
+diff --git a/lib/main.dart b/lib/main.dart
+index 71f29d6..459639b 100644
+--- a/lib/main.dart
++++ b/lib/main.dart
+@@ -22,6 +22,7 @@ import 'package:mechanix_settings/features/language/presentation/screens/languag
+ import 'package:mechanix_settings/features/lighting/presentation/screens/lighting_screen.dart';
+ import 'package:mechanix_settings/features/lock_screen/presentation/screens/lock_screen_screen.dart';
+ import 'package:mechanix_settings/features/controller/presentation/screens/controller_screen.dart';
++import 'package:mechanix_settings/features/developer/presentation/screens/developer_screen.dart';
+ import 'package:mechanix_settings/features/performance/presentation/screens/performance_screen.dart';
+ import 'package:mechanix_settings/l10n/app_localizations.dart';
+ import 'package:mechanix_settings/app_blocs.dart';
+@@ -123,6 +124,7 @@ class MechanixSettingsApp extends StatelessWidget {
+             AppRoutes.lockScreen: (_) => const LockScreenScreen(),
+             AppRoutes.performance: (_) => const PerformanceScreen(),
+             AppRoutes.controller: (_) => const ControllerScreen(),
++            AppRoutes.developer: (_) => const DeveloperScreen(),
+           },
+         );
+       },
+diff --git a/test/features/developer/developer_test.dart b/test/features/developer/developer_test.dart
+new file mode 100644
+index 0000000..2846a67
+--- /dev/null
++++ b/test/features/developer/developer_test.dart
+@@ -0,0 +1,213 @@
++import 'dart:async';
++import 'dart:io';
++
++import 'package:bloc_test/bloc_test.dart';
++import 'package:dbus/dbus.dart';
++import 'package:flutter/material.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:mechanix_settings/features/developer/blocs/developer_bloc.dart';
++import 'package:mechanix_settings/features/developer/data/repositories/developer_repository.dart';
++import 'package:mechanix_settings/features/developer/presentation/screens/developer_screen.dart';
++import 'package:mechanix_settings/l10n/app_localizations.dart';
++import 'package:mocktail/mocktail.dart';
++
++/// usb_moded: its modes, the current one, and set_mode.
++class FakeUsbModed extends DBusObject {
++  FakeUsbModed() : super(DBusObjectPath('/com/meego/usb_moded'));
++  String mode = 'developer_mode';
++
++  @override
++  Future<DBusMethodResponse> handleMethodCall(DBusMethodCall call) async {
++    switch (call.name) {
++      case 'get_modes':
++        return DBusMethodSuccessResponse([
++          const DBusString('developer_mode,mtp_ffs_mode,charging_only'),
++        ]);
++      case 'mode_request':
++        return DBusMethodSuccessResponse([DBusString(mode)]);
++      case 'set_mode':
++        mode = call.values.first.asString();
++        return DBusMethodSuccessResponse([DBusString(mode)]);
++    }
++    return DBusMethodErrorResponse.unknownMethod();
++  }
++}
++
++/// systemd's manager and sshd's unit; changes refused, as polkit does for
++/// a caller that isn't allowed.
++class FakeSystemd extends DBusObject {
++  FakeSystemd() : super(DBusObjectPath('/org/freedesktop/systemd1'));
++  final calls = <String>[];
++
++  @override
++  Future<DBusMethodResponse> handleMethodCall(DBusMethodCall call) async {
++    calls.add(call.name);
++    switch (call.name) {
++      case 'GetUnitFileState':
++        return DBusMethodSuccessResponse([const DBusString('enabled')]);
++      case 'LoadUnit':
++        return DBusMethodSuccessResponse([
++          DBusObjectPath('/org/freedesktop/systemd1/unit/sshd_2eservice'),
++        ]);
++      case 'DisableUnitFiles':
++        return DBusMethodErrorResponse.accessDenied('not allowed');
++    }
++    return DBusMethodErrorResponse.unknownMethod();
++  }
++}
++
++class FakeUnit extends DBusObject {
++  FakeUnit()
++    : super(DBusObjectPath('/org/freedesktop/systemd1/unit/sshd_2eservice'));
++
++  @override
++  Future<DBusMethodResponse> getProperty(String interface, String name) async =>
++      DBusGetPropertyResponse(const DBusString('active'));
++}
++
++class MockDeveloperRepository extends Mock implements DeveloperRepository {}
++
++class MockDeveloperBloc extends MockBloc<DeveloperEvent, DeveloperState>
++    implements DeveloperBloc {}
++
++void main() {
++  group('DeveloperRepositoryImpl over D-Bus', () {
++    late DBusAddress address;
++    late FakeUsbModed usb;
++    late FakeSystemd systemd;
++
++    setUp(() async {
++      final bus = DBusServer();
++      address = await bus.listenAddress(
++        DBusAddress.unix(dir: Directory.systemTemp),
++      );
++      addTearDown(bus.close);
++      final usbSide = DBusClient(address);
++      addTearDown(usbSide.close);
++      await usbSide.requestName('com.meego.usb_moded');
++      usb = FakeUsbModed();
++      await usbSide.registerObject(usb);
++      final systemdSide = DBusClient(address);
++      addTearDown(systemdSide.close);
++      await systemdSide.requestName('org.freedesktop.systemd1');
++      systemd = FakeSystemd();
++      await systemdSide.registerObject(systemd);
++      await systemdSide.registerObject(FakeUnit());
++    });
++
++    test('reads and switches the USB mode', () async {
++      final repo = DeveloperRepositoryImpl(bus: DBusClient(address));
++      addTearDown(repo.close);
++      expect(await repo.usbModes(), [
++        'developer_mode',
++        'mtp_ffs_mode',
++        'charging_only',
++      ]);
++      expect(await repo.usbMode(), 'developer_mode');
++      await repo.setUsbMode('mtp_ffs_mode');
++      expect(usb.mode, 'mtp_ffs_mode');
++    });
++
++    test('reads SSH and reports a refused change', () async {
++      final repo = DeveloperRepositoryImpl(bus: DBusClient(address));
++      addTearDown(repo.close);
++      expect(await repo.sshAvailable(), isTrue);
++      expect(await repo.sshEnabled(), isTrue);
++      await expectLater(
++        repo.setSshEnabled(false),
++        throwsA(
++          isA<DeveloperException>().having(
++            (e) => e.error,
++            'error',
++            DeveloperError.notAuthorized,
++          ),
++        ),
++      );
++      expect(systemd.calls, isNot(contains('StopUnit')));
++    });
++  });
++
++  group('DeveloperBloc', () {
++    late MockDeveloperRepository repo;
++    late StreamController<void> events;
++
++    setUp(() {
++      repo = MockDeveloperRepository();
++      events = StreamController<void>.broadcast();
++      when(() => repo.usbModes()).thenAnswer((_) async => ['developer_mode']);
++      when(() => repo.usbMode()).thenAnswer((_) async => 'developer_mode');
++      when(() => repo.usbChanges()).thenAnswer((_) => events.stream);
++      when(() => repo.sshAvailable()).thenAnswer((_) async => true);
++      when(() => repo.sshEnabled()).thenAnswer((_) async => true);
++    });
++    tearDown(() => events.close());
++
++    const ready = DeveloperState(
++      loaded: true,
++      usbModes: ['developer_mode'],
++      usbMode: 'developer_mode',
++      sshAvailable: true,
++      sshEnabled: true,
++    );
++
++    blocTest<DeveloperBloc, DeveloperState>(
++      'loads the USB mode and SSH',
++      build: () => DeveloperBloc(repo),
++      act: (b) => b.add(const DeveloperStarted()),
++      expect: () => [ready],
++    );
++
++    blocTest<DeveloperBloc, DeveloperState>(
++      'a dismissed password prompt keeps SSH as it was',
++      build: () {
++        when(
++          () => repo.setSshEnabled(false),
++        ).thenThrow(const DeveloperException(DeveloperError.notAuthorized));
++        return DeveloperBloc(repo);
++      },
++      seed: () => ready,
++      act: (b) => b.add(const SshToggled(false)),
++      expect: () => [
++        ready.copyWith(sshBusy: true),
++        ready.copyWith(error: DeveloperError.notAuthorized),
++      ],
++    );
++  });
++
++  testWidgets('the screen names USB modes and toggles SSH', (tester) async {
++    final bloc = MockDeveloperBloc();
++    when(() => bloc.state).thenReturn(
++      const DeveloperState(
++        loaded: true,
++        usbModes: ['developer_mode', 'mtp_ffs_mode'],
++        usbMode: 'mtp_ffs_mode',
++        sshAvailable: true,
++        sshEnabled: true,
++      ),
++    );
++    await tester.pumpWidget(
++      MaterialApp(
++        localizationsDelegates: AppLocalizations.localizationsDelegates,
++        supportedLocales: AppLocalizations.supportedLocales,
++        home: BlocProvider<DeveloperBloc>.value(
++          value: bloc,
++          child: const DeveloperScreen(),
++        ),
++      ),
++    );
++    await tester.pumpAndSettle();
++    final l10n = AppLocalizations.of(
++      tester.element(find.byType(DeveloperScreen)),
++    )!;
++    expect(find.text(l10n.developerUsbFiles), findsOneWidget);
++    await tester.tap(find.byKey(const ValueKey('developer_ssh')));
++    verify(() => bloc.add(const SshToggled(false))).called(1);
++
++    await tester.tap(find.byKey(const ValueKey('developer_usb_mode')));
++    await tester.pumpAndSettle();
++    await tester.tap(find.byKey(const ValueKey('usb_mode_developer_mode')));
++    await tester.pumpAndSettle();
++    verify(() => bloc.add(const UsbModeSelected('developer_mode'))).called(1);
++  });
++}
