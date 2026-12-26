@@ -1,0 +1,270 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mufeed Ali <me@mufeed.dev>
+Date: Thu, 24 Dec 2026 18:31:48 +0530
+Subject: [PATCH] configuration, udc: make NCM mode USB IDs configurable
+
+systemd's hwdb tags 1D6B:0103 as link-local only, so recent NetworkManager
+hosts never request a DHCP lease from a device in developer or tethering
+mode. Let distros pick the ID per mode; the default stays 1D6B:0103.
+---
+ README.md            |  14 ++++
+ src/configuration.rs | 150 +++++++++++++++++++++++++++++++++++++++----
+ src/udc.rs           |  12 ++--
+ 3 files changed, 158 insertions(+), 18 deletions(-)
+
+diff --git a/README.md b/README.md
+index 8db7180..7c0fd16 100644
+--- a/README.md
++++ b/README.md
+@@ -72,6 +72,20 @@ allowing distros to provide a sane default but also users to change that default
+ 
+ - **storage\_path** (String): path to the image to serve, for example: `/data/myimage.iso`
+ 
++### Sections developer\_mode and tethering\_mode
++
++- **id\_vendor** (Integer): USB vendor ID the mode's gadget advertises, for example: `0x1D6B`. Defaults to `0x1D6B`.
++- **id\_product** (Integer): USB product ID the mode's gadget advertises, for example: `0x0104`. Defaults to `0x0103`.
++
++systemd's hwdb marks `1D6B:0103` as link-local only (`ID_NET_AUTO_LINK_LOCAL_ONLY`), so recent
++NetworkManager hosts give the link only an IPv4LL address and never ask the device's DHCP server for
++a lease. Distros that serve DHCP on the gadget can advertise another ID, for example:
++
++```toml
++[developer_mode]
++id_product = 0x0104
++```
++
+ ## USB modes
+ 
+ The following USB modes are available:
+diff --git a/src/configuration.rs b/src/configuration.rs
+index 7ad5708..a06d476 100644
+--- a/src/configuration.rs
++++ b/src/configuration.rs
+@@ -7,6 +7,8 @@ use uapi_config::SearchDirectories;
+ pub struct Configuration {
+     main: Option<MainConfiguration>,
+     mass_storage: Option<MassStorageConfiguration>,
++    developer_mode: Option<UsbIdConfiguration>,
++    tethering_mode: Option<UsbIdConfiguration>,
+ }
+ 
+ #[derive(Debug, Deserialize, Default)]
+@@ -20,6 +22,31 @@ struct MassStorageConfiguration {
+     storage_path: Option<String>,
+ }
+ 
++/* USB vendor/product ID a mode's gadget advertises, overriding the built-in default. */
++#[derive(Debug, Deserialize, Default, Clone, Copy, PartialEq)]
++struct UsbIdConfiguration {
++    id_vendor: Option<u16>,
++    id_product: Option<u16>,
++}
++
++impl UsbIdConfiguration {
++    fn merge(&mut self, other: UsbIdConfiguration) {
++        if other.id_vendor.is_some() {
++            self.id_vendor = other.id_vendor;
++        }
++        if other.id_product.is_some() {
++            self.id_product = other.id_product;
++        }
++    }
++}
++
++/* Modes whose gadget USB IDs can be configured, by their config section. */
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub enum UsbIdSection {
++    Developer,
++    Tethering,
++}
++
+ impl Configuration {
+     fn read() -> Result<Self> {
+         let main_config_files = SearchDirectories::classic_system()
+@@ -32,16 +59,30 @@ impl Configuration {
+                 .find_files(".toml")?,
+         );
+ 
++        let mut raws = Vec::new();
++        for (path, _file) in files {
++            println!("Parsing configuration file: {}", path.display());
++            raws.push(fs::read_to_string(&path)?);
++        }
++
++        if raws.is_empty() {
++            eprintln!("❌ No configuration file found");
++            return Err(anyhow::anyhow!("No configuration file found"));
++        }
++
++        Self::merge(raws.iter().map(String::as_str))
++    }
++
++    /* Merge configuration files in order: later files override earlier ones. */
++    fn merge<'a>(raws: impl Iterator<Item = &'a str>) -> Result<Self> {
+         /* Accumulate merged state with mutable, initialized defaults */
+         let mut merged_main = MainConfiguration::default();
+         let mut merged_mass_storage = MassStorageConfiguration::default();
+-        let mut found = false;
++        let mut merged_developer = UsbIdConfiguration::default();
++        let mut merged_tethering = UsbIdConfiguration::default();
+ 
+-        for (path, _file) in files {
+-            found = true;
+-            println!("Parsing configuration file: {}", path.display());
+-            let raw = fs::read_to_string(&path)?;
+-            let parsed: Configuration = toml::from_str(&raw)?;
++        for raw in raws {
++            let parsed: Configuration = toml::from_str(raw)?;
+ 
+             if let Some(main_section) = parsed.main {
+                 merged_main.default_mode = main_section.default_mode;
+@@ -49,17 +90,52 @@ impl Configuration {
+             if let Some(mass_storage_section) = parsed.mass_storage {
+                 merged_mass_storage.storage_path = mass_storage_section.storage_path;
+             }
++            if let Some(section) = parsed.developer_mode {
++                merged_developer.merge(section);
++            }
++            if let Some(section) = parsed.tethering_mode {
++                merged_tethering.merge(section);
++            }
+         }
+ 
+-        if !found {
+-            eprintln!("❌ No configuration file found");
+-            return Err(anyhow::anyhow!("No configuration file found"));
+-        }
+-
+-        return Ok(Configuration {
++        Ok(Configuration {
+             main: Some(merged_main),
+             mass_storage: Some(merged_mass_storage),
+-        });
++            developer_mode: Some(merged_developer),
++            tethering_mode: Some(merged_tethering),
++        })
++    }
++
++    fn ids_for(
++        &self,
++        section: UsbIdSection,
++        default_vendor: u16,
++        default_product: u16,
++    ) -> (u16, u16) {
++        let ids = match section {
++            UsbIdSection::Developer => self.developer_mode,
++            UsbIdSection::Tethering => self.tethering_mode,
++        }
++        .unwrap_or_default();
++        (
++            ids.id_vendor.unwrap_or(default_vendor),
++            ids.id_product.unwrap_or(default_product),
++        )
++    }
++
++    /* USB IDs for a mode's gadget: the configured ones, else the given defaults. */
++    pub fn get_usb_ids(
++        section: UsbIdSection,
++        default_vendor: u16,
++        default_product: u16,
++    ) -> (u16, u16) {
++        match Self::read() {
++            Ok(config) => config.ids_for(section, default_vendor, default_product),
++            Err(err) => {
++                eprintln!("⚠️  Unable to read USB IDs, using defaults: {err:?}");
++                (default_vendor, default_product)
++            }
++        }
+     }
+ 
+     pub fn get_default_mode() -> Result<String> {
+@@ -109,3 +185,51 @@ impl Configuration {
+         }
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn usb_ids_default_without_sections() {
++        let config =
++            Configuration::merge(["[main]\ndefault_mode = \"developer_mode\"\n"].into_iter())
++                .unwrap();
++        assert_eq!(
++            config.ids_for(UsbIdSection::Developer, 0x1D6B, 0x0103),
++            (0x1D6B, 0x0103)
++        );
++        assert_eq!(
++            config.ids_for(UsbIdSection::Tethering, 0x1D6B, 0x0103),
++            (0x1D6B, 0x0103)
++        );
++    }
++
++    #[test]
++    fn usb_ids_per_mode_and_later_files_override() {
++        let config = Configuration::merge(
++            [
++                "[developer_mode]\nid_vendor = 0x18D1\nid_product = 0xD001\n",
++                "[developer_mode]\nid_vendor = 0x1D6B\n[tethering_mode]\nid_product = 0x0104\n",
++            ]
++            .into_iter(),
++        )
++        .unwrap();
++        /* id_product survives from the first file, id_vendor comes from the second */
++        assert_eq!(
++            config.ids_for(UsbIdSection::Developer, 0x1D6B, 0x0103),
++            (0x1D6B, 0xD001)
++        );
++        assert_eq!(
++            config.ids_for(UsbIdSection::Tethering, 0x1D6B, 0x0103),
++            (0x1D6B, 0x0104)
++        );
++    }
++
++    #[test]
++    fn usb_ids_out_of_range_rejected() {
++        assert!(
++            Configuration::merge(["[developer_mode]\nid_product = 0x10000\n"].into_iter()).is_err()
++        );
++    }
++}
+diff --git a/src/udc.rs b/src/udc.rs
+index 11712dd..c508c1f 100644
+--- a/src/udc.rs
++++ b/src/udc.rs
+@@ -16,7 +16,7 @@
+  * along with this program. If not, see <https://www.gnu.org/licenses/>.
+  */
+ 
+-use crate::configuration::Configuration;
++use crate::configuration::{Configuration, UsbIdSection};
+ use crate::gadget::ConfigFsGadget;
+ use crate::gadget::discover_gadgets;
+ use crate::service::{service_start, service_stop};
+@@ -146,8 +146,9 @@ impl UDC {
+                 name = "usb-signaller-developer";
+                 vendor = "Linux Foundation";
+                 product = "NCM USB gadget (developer)";
+-                id_vendor = 0x1D6B; /* Linux Foundation */
+-                id_product = 0x0103; /* NCM gadget */
++                /* Default: Linux Foundation NCM gadget */
++                (id_vendor, id_product) =
++                    Configuration::get_usb_ids(UsbIdSection::Developer, 0x1D6B, 0x0103);
+                 default_function = "ncm.usb0";
+                 configuration_description = "Developer mode";
+             }
+@@ -155,8 +156,9 @@ impl UDC {
+                 name = "usb-signaller-tethering";
+                 vendor = "Linux Foundation";
+                 product = "NCM USB gadget (tethering)";
+-                id_vendor = 0x1D6B; /* Linux Foundation */
+-                id_product = 0x0103; /* NCM gadget */
++                /* Default: Linux Foundation NCM gadget */
++                (id_vendor, id_product) =
++                    Configuration::get_usb_ids(UsbIdSection::Tethering, 0x1D6B, 0x0103);
+                 default_function = "ncm.usb0";
+                 configuration_description = "Tethering mode";
+             }

@@ -187,3 +187,11 @@ RUN bash /build/packages/mechanix-settings/build.sh
 
 FROM scratch AS mechanix-settings
 COPY --from=mechanix-settings-build /work/out/ /
+
+# usb-signaller (upstream v0.4.3 + uru/patches; replaces Mecha's RPM)
+FROM rust-base AS usb-signaller-build
+COPY usb-signaller /build/packages/usb-signaller
+RUN bash /build/packages/usb-signaller/build.sh
+
+FROM scratch AS usb-signaller
+COPY --from=usb-signaller-build /work/out/ /

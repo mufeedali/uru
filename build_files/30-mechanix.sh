@@ -2,7 +2,7 @@
 set -euxo pipefail
 
 # ---------------------------------------------------------------------------
-# 1. Uru's own Fedora 44 package stages (Mechanix, oo7, audio topology, iwd, LEDs)
+# 1. Uru's own Fedora 44 package stages (Mechanix, oo7, audio topology, iwd, LEDs, USB gadget)
 # ---------------------------------------------------------------------------
 dnf5 -y install --setopt=install_weak_deps=False \
     /packages/mechanix-comp/*.rpm \
@@ -15,7 +15,8 @@ dnf5 -y install --setopt=install_weak_deps=False \
     /packages/oo7/*.rpm \
     /packages/audio-topology/*.rpm \
     /packages/iwd/*.rpm \
-    /packages/uru-leds/*.rpm
+    /packages/uru-leds/*.rpm \
+    /packages/usb-signaller/*.rpm
 
 mxpin_stat=$(stat -c '%U:%G %a' /usr/libexec/mechanix/mxpin)
 if [[ "${mxpin_stat}" != "mxpin:root 4555" ]]; then
@@ -24,7 +25,7 @@ if [[ "${mxpin_stat}" != "mxpin:root 4555" ]]; then
 fi
 
 # ---------------------------------------------------------------------------
-# 2. Mechanix Flutter apps, shared engine, and USB mode daemon from Mecha's
+# 2. Mechanix Flutter apps and their shared engine from Mecha's
 #    Fedora 44 RPM channel. Strict includepkgs allowlist (no priority=1) prevents
 #    Comet kernel, firmware, compositor, or legacy daemons from entering.
 # ---------------------------------------------------------------------------
@@ -38,7 +39,6 @@ mechanix_apps=(
     mechanix-notes
     mechanix-music
     mechanix-browser
-    usb-signaller
 )
 includepkgs=$(IFS=,; echo "${mechanix_apps[*]}")
 

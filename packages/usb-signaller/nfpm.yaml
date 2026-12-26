@@ -1,0 +1,31 @@
+name: usb-signaller
+arch: "${PKG_ARCH}"
+platform: linux
+version: "${PKG_VERSION}"
+release: "${PKG_RELEASE}"
+section: utils
+priority: optional
+maintainer: "Uru"
+description: USB gadget mode daemon (usb_moded D-Bus API), with Uru's patches
+homepage: https://codeberg.org/DylanVanAssche/usb-signaller
+license: GPL-3.0-or-later
+
+contents:
+  - src: ./target/aarch64-unknown-linux-gnu/release/usb-signaller
+    dst: /usr/bin/usb-signaller
+    file_info: {mode: 0755}
+  - src: ./usb-signaller.service
+    dst: /usr/lib/systemd/system/usb-signaller.service
+    file_info: {mode: 0644}
+  - src: ./com.meego.usb_moded.conf
+    dst: /usr/share/dbus-1/system.d/com.meego.usb_moded.conf
+    file_info: {mode: 0644}
+  - src: ./README.md
+    dst: /usr/share/doc/usb-signaller/README.md
+    file_info: {mode: 0644}
+  - src: ./CHANGELOG.md
+    dst: /usr/share/doc/usb-signaller/CHANGELOG.md
+    file_info: {mode: 0644}
+  - src: ./LICENSE
+    dst: /usr/share/licenses/usb-signaller/LICENSE
+    file_info: {mode: 0644}
