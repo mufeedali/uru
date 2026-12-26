@@ -6,11 +6,37 @@ guard() {
         [ -w "$f" ] && echo "$1" > "$f" 2>/dev/null
     done
 }
+
+# A cancelled suspend leaves systemd-suspend.service failed. Clear that, but only when the kernel
+# logged the power key cancelling this attempt: any other suspend failure stays visible.
+clear_cancelled() {
+    since=$1
+    systemctl -q is-failed systemd-suspend.service || return 0
+    # journald may not have read the kernel line yet when logind reports the wake.
+    for _ in 1 2 3 4 5; do
+        if journalctl -q -k --since "@${since}" -g 'pressed during suspend, cancelling it' -n 1 \
+            --no-pager 2>/dev/null | grep -q .; then
+            systemctl reset-failed systemd-suspend.service &&
+                echo "uru-pwrkey-guard: suspend cancelled by the power key; cleared its failed state"
+            return 0
+        fi
+        sleep 0.2
+    done
+}
+
 guard 0
+since=
 gdbus monitor --system --dest org.freedesktop.login1 --object-path /org/freedesktop/login1 |
 while read -r line; do
     case "$line" in
-        *Manager.PrepareForSleep\ \(true,\)*) guard 1 ;;
-        *Manager.PrepareForSleep\ \(false,\)*) guard 0 ;;
+        *Manager.PrepareForSleep\ \(true,\)*)
+            since=$(date +%s)
+            guard 1
+            ;;
+        *Manager.PrepareForSleep\ \(false,\)*)
+            guard 0
+            [ -n "$since" ] && clear_cancelled "$since"
+            since=
+            ;;
     esac
 done
