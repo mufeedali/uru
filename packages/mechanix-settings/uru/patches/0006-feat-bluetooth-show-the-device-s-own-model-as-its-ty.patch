@@ -1,0 +1,260 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mufeed Ali <me@mufeed.dev>
+Date: Sat, 26 Dec 2026 14:53:53 +0530
+Subject: [PATCH] feat(bluetooth): show the device's own model as its type
+
+About Device showed a Comet icon and COMET on every device. Show hostnamed's HardwareModel instead,
+and hide the row when it is unknown.
+---
+ lib/core/utils/hardware_model.dart            | 24 ++++++
+ .../screens/about_device_screen.dart          | 74 +++++++++++++------
+ .../screens/about_device_screen_test.dart     | 42 +++++++++--
+ 3 files changed, 109 insertions(+), 31 deletions(-)
+ create mode 100644 lib/core/utils/hardware_model.dart
+
+diff --git a/lib/core/utils/hardware_model.dart b/lib/core/utils/hardware_model.dart
+new file mode 100644
+index 0000000..6539e8c
+--- /dev/null
++++ b/lib/core/utils/hardware_model.dart
+@@ -0,0 +1,24 @@
++import 'package:dbus/dbus.dart';
++
++/// The device's model as systemd-hostnamed reports it (DMI, or HARDWARE_MODEL in
++/// /etc/machine-info), such as "Retroid Pocket 6"; null when unknown or unreachable.
++Future<String?> readHardwareModel() async {
++  final client = DBusClient.system();
++  try {
++    final object = DBusRemoteObject(
++      client,
++      name: 'org.freedesktop.hostname1',
++      path: DBusObjectPath('/org/freedesktop/hostname1'),
++    );
++    final value = await object.getProperty(
++      'org.freedesktop.hostname1',
++      'HardwareModel',
++    );
++    final model = value is DBusString ? value.value.trim() : '';
++    return model.isEmpty ? null : model;
++  } catch (_) {
++    return null;
++  } finally {
++    await client.close();
++  }
++}
+diff --git a/lib/features/bluetooth/presentation/screens/about_device_screen.dart b/lib/features/bluetooth/presentation/screens/about_device_screen.dart
+index 99e40ff..0b1fbd7 100644
+--- a/lib/features/bluetooth/presentation/screens/about_device_screen.dart
++++ b/lib/features/bluetooth/presentation/screens/about_device_screen.dart
+@@ -3,12 +3,16 @@ import 'dart:ui';
+ import 'package:flutter/material.dart';
+ import 'package:flutter_bloc/flutter_bloc.dart';
+ import 'package:mechanix_settings/core/constants/icons.dart';
++import 'package:mechanix_settings/core/utils/hardware_model.dart';
+ import 'package:mechanix_settings/features/bluetooth/blocs/bluetooth_bloc.dart';
+ import 'package:mechanix_settings/l10n/app_localizations.dart';
+ import 'package:widgets/widgets.dart';
+ 
+ class AboutDeviceScreen extends StatelessWidget {
+-  const AboutDeviceScreen({super.key});
++  const AboutDeviceScreen({super.key, this.hardwareModel = readHardwareModel});
++
++  /// Looks up the model shown as the device type; null hides the row.
++  final Future<String?> Function() hardwareModel;
+ 
+   void _openEditDeviceNameBottomSheet(
+     BuildContext context,
+@@ -123,28 +127,8 @@ class AboutDeviceScreen extends StatelessWidget {
+                     ),
+                     const SizedBox(height: 12),
+ 
+-                    // Device type
+-                    MechanixListTile(
+-                      contentPadding: const EdgeInsets.symmetric(
+-                        vertical: 18,
+-                        horizontal: 24,
+-                      ),
+-                      labelText: l10n.deviceType,
+-                      trailingWidgets: [
+-                        ImageIcon(
+-                          const AssetImage(SettingIcons.comet),
+-                          size: 20,
+-                          color: theme.colorScheme.onPrimary,
+-                        ),
+-                        Text(
+-                          l10n.cometType.toUpperCase(),
+-                          style: theme.textTheme.titleLarge?.copyWith(
+-                            color: theme.colorScheme.onPrimaryFixed,
+-                          ),
+-                        ),
+-                      ],
+-                    ),
+-                    const SizedBox(height: 12),
++                    // Device type: this device's model, when known
++                    _DeviceModelTile(hardwareModel: hardwareModel),
+ 
+                     // Device Discoverable
+                     MechanixListTile(
+@@ -290,3 +274,47 @@ class _EditDeviceNameBottomSheetState
+     );
+   }
+ }
++
++class _DeviceModelTile extends StatefulWidget {
++  const _DeviceModelTile({required this.hardwareModel});
++
++  final Future<String?> Function() hardwareModel;
++
++  @override
++  State<_DeviceModelTile> createState() => _DeviceModelTileState();
++}
++
++class _DeviceModelTileState extends State<_DeviceModelTile> {
++  late final Future<String?> _model = widget.hardwareModel();
++
++  @override
++  Widget build(BuildContext context) {
++    final l10n = AppLocalizations.of(context)!;
++    final theme = Theme.of(context);
++    return FutureBuilder<String?>(
++      future: _model,
++      builder: (context, snapshot) {
++        final model = snapshot.data;
++        if (model == null) return const SizedBox.shrink();
++        return Padding(
++          padding: const EdgeInsets.only(bottom: 12),
++          child: MechanixListTile(
++            contentPadding: const EdgeInsets.symmetric(
++              vertical: 18,
++              horizontal: 24,
++            ),
++            labelText: l10n.deviceType,
++            trailingWidgets: [
++              Text(
++                model.toUpperCase(),
++                style: theme.textTheme.titleLarge?.copyWith(
++                  color: theme.colorScheme.onPrimaryFixed,
++                ),
++              ),
++            ],
++          ),
++        );
++      },
++    );
++  }
++}
+diff --git a/test/features/bluetooth/presentation/screens/about_device_screen_test.dart b/test/features/bluetooth/presentation/screens/about_device_screen_test.dart
+index 4070ef0..39cfbcf 100644
+--- a/test/features/bluetooth/presentation/screens/about_device_screen_test.dart
++++ b/test/features/bluetooth/presentation/screens/about_device_screen_test.dart
+@@ -12,6 +12,10 @@ import 'package:mechanix_settings/features/bluetooth/presentation/screens/about_
+ import 'package:mechanix_settings/l10n/app_localizations.dart';
+ import '../helpers/bluetooth_test_helpers.dart';
+ 
++Future<String?> _model() async => 'Retroid Pocket 6';
++
++Future<String?> _noModel() async => null;
++
+ void main() {
+   late MockBluetoothBloc mockBluetoothBloc;
+ 
+@@ -41,7 +45,7 @@ void main() {
+         createBluetoothTestWidget(
+           bluetoothBloc: mockBluetoothBloc,
+           navigatorObserver: navigatorObserver,
+-          child: const AboutDeviceScreen(),
++          child: const AboutDeviceScreen(hardwareModel: _model),
+         ),
+       );
+       await tester.pumpAndSettle();
+@@ -58,7 +62,7 @@ void main() {
+ 
+       // Device Type
+       expect(find.text(l10n.deviceType), findsOneWidget);
+-      expect(find.text(l10n.cometType.toUpperCase()), findsOneWidget);
++      expect(find.text('RETROID POCKET 6'), findsOneWidget);
+ 
+       // Discoverable
+       expect(find.text(l10n.deviceDiscoverable), findsOneWidget);
+@@ -94,7 +98,7 @@ void main() {
+         await tester.pumpWidget(
+           createBluetoothTestWidget(
+             bluetoothBloc: mockBluetoothBloc,
+-            child: const AboutDeviceScreen(),
++            child: const AboutDeviceScreen(hardwareModel: _model),
+           ),
+         );
+         await tester.pumpAndSettle();
+@@ -123,7 +127,7 @@ void main() {
+         await tester.pumpWidget(
+           createBluetoothTestWidget(
+             bluetoothBloc: mockBluetoothBloc,
+-            child: const AboutDeviceScreen(),
++            child: const AboutDeviceScreen(hardwareModel: _model),
+           ),
+         );
+         await tester.pumpAndSettle();
+@@ -153,7 +157,7 @@ void main() {
+       await tester.pumpWidget(
+         createBluetoothTestWidget(
+           bluetoothBloc: mockBluetoothBloc,
+-          child: const AboutDeviceScreen(),
++          child: const AboutDeviceScreen(hardwareModel: _model),
+         ),
+       );
+       await tester.pumpAndSettle();
+@@ -214,7 +218,7 @@ void main() {
+         await tester.pumpWidget(
+           createBluetoothTestWidget(
+             bluetoothBloc: mockBluetoothBloc,
+-            child: const AboutDeviceScreen(),
++            child: const AboutDeviceScreen(hardwareModel: _model),
+           ),
+         );
+         await tester.pumpAndSettle();
+@@ -263,7 +267,7 @@ void main() {
+       await tester.pumpWidget(
+         createBluetoothTestWidget(
+           bluetoothBloc: mockBluetoothBloc,
+-          child: const AboutDeviceScreen(),
++          child: const AboutDeviceScreen(hardwareModel: _model),
+         ),
+       );
+       await tester.pumpAndSettle();
+@@ -300,7 +304,10 @@ void main() {
+           child: Builder(
+             builder: (context) => TextButton(
+               onPressed: () => Navigator.of(context).push(
+-                MaterialPageRoute(builder: (_) => const AboutDeviceScreen()),
++                MaterialPageRoute(
++                  builder: (_) =>
++                      const AboutDeviceScreen(hardwareModel: _model),
++                ),
+               ),
+               child: const Text('bluetooth page'),
+             ),
+@@ -372,5 +379,24 @@ void main() {
+       expect(find.byType(AboutDeviceScreen), findsOneWidget);
+       expect(find.text('renamed'), findsOneWidget);
+     });
++
++    testWidgets('hides the device type when the model is unknown', (
++      tester,
++    ) async {
++      when(() => mockBluetoothBloc.state).thenReturn(
++        const BluetoothState(isBluetoothOn: true, localDeviceName: 'RP6'),
++      );
++      await tester.pumpWidget(
++        createBluetoothTestWidget(
++          bluetoothBloc: mockBluetoothBloc,
++          navigatorObserver: MockNavigatorObserver(),
++          child: const AboutDeviceScreen(hardwareModel: _noModel),
++        ),
++      );
++      await tester.pumpAndSettle();
++
++      final context = tester.element(find.byType(AboutDeviceScreen));
++      expect(find.text(AppLocalizations.of(context)!.deviceType), findsNothing);
++    });
+   });
+ }

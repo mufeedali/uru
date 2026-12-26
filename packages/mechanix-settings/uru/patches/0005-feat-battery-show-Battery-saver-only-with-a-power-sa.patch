@@ -1,0 +1,99 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mufeed Ali <me@mufeed.dev>
+Date: Sat, 26 Dec 2026 14:52:22 +0530
+Subject: [PATCH] feat(battery): show Battery saver only with a power-saver
+ profile
+
+Without a power profiles service (power-profiles-daemon, or a device's own such as armada-powerd)
+the toggle could only fail, as on the Mecha Comet.
+---
+ .../widgets/battery_saver_card.dart           | 13 ++++-
+ .../widgets/battery_saver_card_test.dart      | 55 +++++++++++++++++++
+ 2 files changed, 65 insertions(+), 3 deletions(-)
+ create mode 100644 test/features/battery/presentation/widgets/battery_saver_card_test.dart
+
+diff --git a/lib/features/battery/presentation/widgets/battery_saver_card.dart b/lib/features/battery/presentation/widgets/battery_saver_card.dart
+index 9ecf808..dcfb222 100644
+--- a/lib/features/battery/presentation/widgets/battery_saver_card.dart
++++ b/lib/features/battery/presentation/widgets/battery_saver_card.dart
+@@ -16,9 +16,16 @@ class BatterySaverCard extends StatelessWidget {
+     final l10n = AppLocalizations.of(context)!;
+     final theme = Theme.of(context);
+ 
+-    return BlocSelector<BatteryBloc, BatteryState, PowerProfileMode?>(
+-      selector: (state) => state.performanceMode,
+-      builder: (context, performanceMode) {
++    // Only with a power profiles service that offers power-saver (power-profiles-daemon or a
++    // device's own, such as armada-powerd); without one the toggle could only fail.
++    return BlocSelector<BatteryBloc, BatteryState, (PowerProfileMode?, bool)>(
++      selector: (state) => (
++        state.performanceMode,
++        state.availableBatteryModes.contains(PowerProfileMode.powerSaver.value),
++      ),
++      builder: (context, selected) {
++        final (performanceMode, available) = selected;
++        if (!available) return const SizedBox.shrink();
+         return Container(
+           width: double.infinity,
+           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+diff --git a/test/features/battery/presentation/widgets/battery_saver_card_test.dart b/test/features/battery/presentation/widgets/battery_saver_card_test.dart
+new file mode 100644
+index 0000000..771e3bf
+--- /dev/null
++++ b/test/features/battery/presentation/widgets/battery_saver_card_test.dart
+@@ -0,0 +1,55 @@
++import 'package:bloc_test/bloc_test.dart';
++import 'package:flutter/material.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:mechanix_settings/core/widgets/custom_toggle.dart';
++import 'package:mechanix_settings/features/battery/blocs/battery_bloc.dart';
++import 'package:mechanix_settings/features/battery/blocs/battery_event.dart';
++import 'package:mechanix_settings/features/battery/blocs/battery_state.dart';
++import 'package:mechanix_settings/features/battery/presentation/widgets/battery_saver_card.dart';
++import 'package:mechanix_settings/l10n/app_localizations.dart';
++import 'package:mocktail/mocktail.dart';
++
++class MockBatteryBloc extends MockBloc<BatteryEvent, BatteryState>
++    implements BatteryBloc {}
++
++void main() {
++  late MockBatteryBloc bloc;
++
++  setUp(() => bloc = MockBatteryBloc());
++
++  Future<void> pump(WidgetTester tester, List<String> modes) async {
++    when(
++      () => bloc.state,
++    ).thenReturn(BatteryState(availableBatteryModes: modes));
++    await tester.pumpWidget(
++      MaterialApp(
++        localizationsDelegates: AppLocalizations.localizationsDelegates,
++        supportedLocales: AppLocalizations.supportedLocales,
++        home: Scaffold(
++          body: BlocProvider<BatteryBloc>.value(
++            value: bloc,
++            child: const BatterySaverCard(),
++          ),
++        ),
++      ),
++    );
++  }
++
++  testWidgets('shows the saver toggle with a power-saver profile', (
++    tester,
++  ) async {
++    await pump(tester, ['power-saver', 'balanced', 'performance']);
++    expect(find.byType(CustomToggle), findsOneWidget);
++  });
++
++  testWidgets('hides it without a power profiles service', (tester) async {
++    await pump(tester, []);
++    expect(find.byType(CustomToggle), findsNothing);
++  });
++
++  testWidgets('hides it when no profile saves power', (tester) async {
++    await pump(tester, ['balanced', 'performance']);
++    expect(find.byType(CustomToggle), findsNothing);
++  });
++}
