@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::env;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -16,6 +16,7 @@ use zbus::zvariant::{OwnedFd, Type, Value};
 use zbus::{Connection, fdo, interface};
 
 use uru_leds::core::{Core, Error, Paths};
+use uru_leds::effect::Effect;
 use uru_leds::settings::Rgb;
 use uru_leds::uevent::{Event, Listener};
 use uru_leds::{BUS_NAME, OBJECT_PATH, POLKIT_ACTION};
@@ -70,12 +71,17 @@ trait Login {
 
 struct Leds {
     core: Shared,
+    /// Wakes the animation loop after a change.
+    kick: Kick,
 }
+
+/// Nudges the animation loop to re-check whether anything is moving.
+type Kick = mpsc::Sender<()>;
 
 fn to_fdo(err: Error) -> fdo::Error {
     match err {
         Error::Unsupported => fdo::Error::NotSupported(err.to_string()),
-        Error::UnknownZone(_) => fdo::Error::InvalidArgs(err.to_string()),
+        Error::UnknownZone(_) | Error::InvalidEffect(_) => fdo::Error::InvalidArgs(err.to_string()),
         Error::Io(_) => fdo::Error::Failed(err.to_string()),
     }
 }
@@ -124,11 +130,13 @@ impl Leds {
     ) -> fdo::Result<()> {
         Self::authorize(conn, hdr).await?;
         edit(&mut lock(&self.core)).map_err(to_fdo)?;
+        let _ = self.kick.send(());
         // Any change can touch several properties (linking rewrites zones); send them all.
         self.enabled_changed(emitter).await?;
         self.linked_changed(emitter).await?;
         self.follow_display_changed(emitter).await?;
         self.zones_changed(emitter).await?;
+        self.effects_changed(emitter).await?;
         Ok(())
     }
 }
@@ -172,6 +180,33 @@ impl Leds {
             .into_iter()
             .map(|(id, label, rgb, b)| (id, label, rgb.to_u32(), b))
             .collect()
+    }
+
+    /// Zone id → its effect as JSON (see the README for the shapes).
+    #[zbus(property)]
+    fn effects(&self) -> HashMap<String, String> {
+        lock(&self.core)
+            .effects()
+            .into_iter()
+            .map(|(id, e)| (id, serde_json::to_string(&e).unwrap_or_default()))
+            .collect()
+    }
+
+    /// Zone id → how many separately coloured segments it has.
+    #[zbus(property)]
+    fn segments(&self) -> HashMap<String, u32> {
+        lock(&self.core)
+            .segments()
+            .into_iter()
+            .map(|(id, n)| (id, n as u32))
+            .collect()
+    }
+
+    /// Zone id → where its segments sit, 0.0-1.0 clockwise from the top, in the order colour
+    /// lists use.
+    #[zbus(property)]
+    fn segment_positions(&self) -> HashMap<String, Vec<f64>> {
+        lock(&self.core).segment_positions().into_iter().collect()
     }
 
     async fn set_enabled(
@@ -227,11 +262,67 @@ impl Leds {
         })
         .await
     }
+
+    /// Sets a zone's effect from JSON; while linked, every zone's. Keeps its brightness.
+    async fn set_effect(
+        &self,
+        zone: String,
+        effect: String,
+        #[zbus(header)] hdr: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> fdo::Result<()> {
+        let effect: Effect = serde_json::from_str(&effect)
+            .map_err(|e| fdo::Error::InvalidArgs(format!("invalid effect: {e}")))?;
+        self.change(conn, &hdr, &emitter, |c| c.set_effect(&zone, effect))
+            .await
+    }
+
+    /// Sets a zone's brightness (0-255); while linked, every zone's. Keeps its effect.
+    async fn set_brightness(
+        &self,
+        zone: String,
+        brightness: u8,
+        #[zbus(header)] hdr: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> fdo::Result<()> {
+        self.change(conn, &hdr, &emitter, |c| {
+            c.set_brightness(&zone, brightness)
+        })
+        .await
+    }
+}
+
+/// Renders animated effects at about 25 frames a second while something moves, and sleeps
+/// until the next change otherwise (no wakeups for static lighting or a dark display).
+fn animate(core: Shared, kicks: mpsc::Receiver<()>) {
+    const FRAME: Duration = Duration::from_millis(40);
+    loop {
+        let moving = {
+            let mut core = lock(&core);
+            let moving = core.animating();
+            if moving {
+                core.apply();
+            }
+            moving
+        };
+        let next = if moving {
+            kicks
+                .recv_timeout(FRAME)
+                .map_err(|e| e == mpsc::RecvTimeoutError::Disconnected)
+        } else {
+            kicks.recv().map_err(|_| true)
+        };
+        if next == Err(true) {
+            return;
+        }
+    }
 }
 
 /// LEDs off before sleep (a delay inhibitor holds sleep until they are), back on after wake.
 /// Wake runs after systemd-sleep has thawed everything, so it never delays the resume.
-fn watch_sleep(conn: zbus::blocking::Connection, core: Shared) -> zbus::Result<()> {
+fn watch_sleep(conn: zbus::blocking::Connection, core: Shared, kick: Kick) -> zbus::Result<()> {
     let login = LoginProxyBlocking::new(&conn)?;
     let signals = login.receive_prepare_for_sleep()?;
     let inhibit = || {
@@ -254,6 +345,7 @@ fn watch_sleep(conn: zbus::blocking::Connection, core: Shared) -> zbus::Result<(
             lock(&core).wake();
             inhibitor = inhibit();
         }
+        let _ = kick.send(());
     }
     Ok(())
 }
@@ -268,7 +360,11 @@ fn relevant(event: &Event, backlight: Option<&str>) -> bool {
 
 /// Follows the backlight and LED drivers appearing. Brightness slider drags send a burst of
 /// events; they are gathered for a moment and applied once.
-fn watch_uevents(conn: &zbus::blocking::Connection, core: &Shared) -> std::io::Result<()> {
+fn watch_uevents(
+    conn: &zbus::blocking::Connection,
+    core: &Shared,
+    kick: &Kick,
+) -> std::io::Result<()> {
     let listener = Listener::open()?;
     let backlight = lock(core).backlight_name().map(str::to_string);
     loop {
@@ -278,15 +374,23 @@ fn watch_uevents(conn: &zbus::blocking::Connection, core: &Shared) -> std::io::R
         }
         thread::sleep(Duration::from_millis(15));
         let mut leds_added = event.subsystem == "leds";
+        let mut backlight_changed = event.subsystem == "backlight";
         while let Some(more) = listener.try_next()? {
-            leds_added |= more.subsystem == "leds" && relevant(&more, backlight.as_deref());
+            if relevant(&more, backlight.as_deref()) {
+                leds_added |= more.subsystem == "leds";
+                backlight_changed |= more.subsystem == "backlight";
+            }
         }
         let mut core = lock(core);
         if leds_added {
             core.invalidate();
         }
+        if backlight_changed {
+            core.refresh_display();
+        }
         core.apply();
         drop(core);
+        let _ = kick.send(());
         if leds_added && let Ok(iface) = conn.object_server().interface::<_, Leds>(OBJECT_PATH) {
             let _ = zbus::block_on(iface.get().available_changed(iface.signal_emitter()));
         }
@@ -307,10 +411,23 @@ fn main() -> ExitCode {
     };
     let core: Shared = Arc::new(Mutex::new(Core::new(&paths)));
     lock(&core).apply();
+    let (kick, kicks) = mpsc::channel();
+    {
+        let core = core.clone();
+        thread::spawn(move || animate(core, kicks));
+    }
 
     let conn = match zbus::blocking::connection::Builder::system()
         .and_then(|b| b.name(BUS_NAME))
-        .and_then(|b| b.serve_at(OBJECT_PATH, Leds { core: core.clone() }))
+        .and_then(|b| {
+            b.serve_at(
+                OBJECT_PATH,
+                Leds {
+                    core: core.clone(),
+                    kick: kick.clone(),
+                },
+            )
+        })
         .and_then(|b| b.build())
     {
         Ok(conn) => conn,
@@ -321,16 +438,16 @@ fn main() -> ExitCode {
     };
 
     {
-        let (conn, core) = (conn.clone(), core.clone());
+        let (conn, core, kick) = (conn.clone(), core.clone(), kick.clone());
         thread::spawn(move || {
-            if let Err(err) = watch_sleep(conn, core) {
+            if let Err(err) = watch_sleep(conn, core, kick) {
                 eprintln!("uru-ledsd: lost logind's sleep signal: {err}");
                 std::process::exit(1);
             }
         });
     }
 
-    match watch_uevents(&conn, &core) {
+    match watch_uevents(&conn, &core, &kick) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("uru-ledsd: uevents: {err}");

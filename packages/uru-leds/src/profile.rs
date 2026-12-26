@@ -31,6 +31,19 @@ pub struct ZoneSpec {
     pub id: String,
     pub label: String,
     pub backend: BackendSpec,
+    /// Where each segment sits, as a compass bearing in degrees (0 at the top, clockwise), in the
+    /// backend's order. Effects lay colours out by these; without them, segments are taken as
+    /// evenly spaced clockwise from the top in backend order.
+    #[serde(default)]
+    pub bearings: Option<Vec<f64>>,
+}
+
+impl ZoneSpec {
+    pub fn segment_count(&self) -> usize {
+        match &self.backend {
+            BackendSpec::Multicolor { leds } => leds.len(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -93,6 +106,22 @@ impl Profile {
             let BackendSpec::Multicolor { leds } = &zone.backend;
             if leds.is_empty() {
                 return Err(format!("zone {:?} has no LEDs", zone.id));
+            }
+            if let Some(b) = &zone.bearings {
+                if b.len() != leds.len() {
+                    return Err(format!(
+                        "zone {:?} has {} bearings for {} LEDs",
+                        zone.id,
+                        b.len(),
+                        leds.len()
+                    ));
+                }
+                if b.iter().any(|x| !x.is_finite()) {
+                    return Err(format!(
+                        "zone {:?} has a bearing that is not a number",
+                        zone.id
+                    ));
+                }
             }
         }
         Ok(())

@@ -6,6 +6,7 @@
 pub mod backend;
 pub mod backlight;
 pub mod core;
+pub mod effect;
 pub mod profile;
 pub mod settings;
 pub mod uevent;

@@ -9,6 +9,8 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::effect::Effect;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rgb(pub u8, pub u8, pub u8);
 
@@ -55,17 +57,47 @@ impl<'de> Deserialize<'de> for Rgb {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ZoneSetting {
-    pub color: Rgb,
+    pub effect: Effect,
     /// 0-255, before following the display.
     pub brightness: u8,
 }
 
-pub const DEFAULT_ZONE: ZoneSetting = ZoneSetting {
-    color: Rgb(0x00, 0xC8, 0xFF),
-    brightness: 180,
-};
+impl ZoneSetting {
+    pub fn solid(color: Rgb, brightness: u8) -> Self {
+        ZoneSetting {
+            effect: Effect::solid(color),
+            brightness,
+        }
+    }
+}
+
+/// Reads both `{"effect": ..., "brightness": n}` and the first format, `{"color": "RRGGBB", ...}`.
+impl<'de> Deserialize<'de> for ZoneSetting {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Raw {
+            effect: Option<Effect>,
+            color: Option<Rgb>,
+            brightness: u8,
+        }
+        let raw = Raw::deserialize(deserializer)?;
+        let effect = match (raw.effect, raw.color) {
+            (Some(effect), _) => effect,
+            (None, Some(color)) => Effect::solid(color),
+            (None, None) => return Err(serde::de::Error::missing_field("effect")),
+        };
+        Ok(ZoneSetting {
+            effect,
+            brightness: raw.brightness,
+        })
+    }
+}
+
+pub fn default_zone() -> ZoneSetting {
+    ZoneSetting::solid(Rgb(0x00, 0xC8, 0xFF), 180)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -121,7 +153,9 @@ impl Settings {
     /// Gives every zone of the device a setting and, while linked, the first zone's.
     pub fn normalize(&mut self, zone_ids: &[&str]) {
         for id in zone_ids {
-            self.zones.entry((*id).to_string()).or_insert(DEFAULT_ZONE);
+            self.zones
+                .entry((*id).to_string())
+                .or_insert_with(default_zone);
         }
         if self.linked {
             self.link(zone_ids);
@@ -129,14 +163,14 @@ impl Settings {
     }
 
     pub fn zone(&self, id: &str) -> ZoneSetting {
-        self.zones.get(id).copied().unwrap_or(DEFAULT_ZONE)
+        self.zones.get(id).cloned().unwrap_or_else(default_zone)
     }
 
     /// Sets one zone, or every zone while linked.
     pub fn set_zone(&mut self, zone_ids: &[&str], id: &str, setting: ZoneSetting) {
         if self.linked {
             for zone in zone_ids {
-                self.zones.insert((*zone).to_string(), setting);
+                self.zones.insert((*zone).to_string(), setting.clone());
             }
         } else {
             self.zones.insert(id.to_string(), setting);
@@ -154,7 +188,7 @@ impl Settings {
         if let Some(first) = zone_ids.first() {
             let setting = self.zone(first);
             for zone in zone_ids {
-                self.zones.insert((*zone).to_string(), setting);
+                self.zones.insert((*zone).to_string(), setting.clone());
             }
         }
     }
@@ -195,22 +229,19 @@ mod tests {
             ..Settings::default()
         };
         s.normalize(&ZONES);
-        let red = ZoneSetting {
-            color: Rgb(255, 0, 0),
-            brightness: 10,
-        };
-        s.set_zone(&ZONES, "right", red);
-        assert_eq!(s.zone("left"), DEFAULT_ZONE);
+        let red = ZoneSetting::solid(Rgb(255, 0, 0), 10);
+        s.set_zone(&ZONES, "right", red.clone());
+        assert_eq!(s.zone("left"), default_zone());
         assert_eq!(s.zone("right"), red);
 
         s.set_linked(&ZONES, true);
         assert_eq!(
             s.zone("right"),
-            DEFAULT_ZONE,
+            default_zone(),
             "linking copies the first zone"
         );
 
-        s.set_zone(&ZONES, "right", red);
+        s.set_zone(&ZONES, "right", red.clone());
         assert_eq!(s.zone("left"), red, "a linked change reaches every zone");
     }
 
@@ -235,6 +266,19 @@ mod tests {
         s.save(&path).unwrap();
         assert_eq!(Settings::load(&path), s);
         assert!(fs::read_to_string(&path).unwrap().contains("\"00C8FF\""));
+    }
+
+    #[test]
+    fn reads_the_first_format() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        fs::write(
+            &path,
+            r#"{"enabled": true, "zones": {"left": {"color": "4FFF00", "brightness": 23}}}"#,
+        )
+        .unwrap();
+        let s = Settings::load(&path);
+        assert_eq!(s.zone("left"), ZoneSetting::solid(Rgb(0x4F, 0xFF, 0), 23));
     }
 
     #[test]

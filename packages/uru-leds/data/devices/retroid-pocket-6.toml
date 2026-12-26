@@ -7,8 +7,13 @@ backlight = "ae94000.dsi.0"
 id = "left"
 label = "Left stick"
 backend = { type = "multicolor", leds = ["rgb:l1", "rgb:l2", "rgb:l3", "rgb:l4"] }
+# Seen on the device: l1 top-right, l2 top-left, l3 bottom-left, l4 bottom-right.
+bearings = [45, 315, 225, 135]
 
 [[zone]]
 id = "right"
 label = "Right stick"
 backend = { type = "multicolor", leds = ["rgb:r1", "rgb:r2", "rgb:r3", "rgb:r4"] }
+# The right ring is mounted half a turn from the left: r1 bottom-left, r2 bottom-right,
+# r3 top-right, r4 top-left.
+bearings = [225, 135, 45, 315]

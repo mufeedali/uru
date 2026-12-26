@@ -8,8 +8,11 @@ use crate::profile::BackendSpec;
 use crate::settings::Rgb;
 
 pub trait Backend: Send {
-    /// Lights the zone at `level` (0-255, 0 is off).
-    fn apply(&mut self, color: Rgb, level: u8) -> io::Result<()>;
+    /// Lights the zone at `level` (0-255, 0 is off), one colour per segment (repeating if
+    /// fewer colours than segments are given).
+    fn apply(&mut self, colors: &[Rgb], level: u8) -> io::Result<()>;
+    /// How many separately coloured segments the zone has.
+    fn segments(&self) -> usize;
     /// Whether any of the zone's LEDs exist yet (drivers can load after the daemon starts).
     fn present(&self) -> bool;
     /// Forgets what was written, so the next apply writes everything (the hardware was reset).
@@ -86,9 +89,16 @@ impl Led {
 }
 
 impl Backend for Multicolor {
-    fn apply(&mut self, color: Rgb, level: u8) -> io::Result<()> {
+    fn apply(&mut self, colors: &[Rgb], level: u8) -> io::Result<()> {
         let mut first_err = None;
-        for led in &mut self.leds {
+        let black = [Rgb(0, 0, 0)];
+        let colors = if colors.is_empty() {
+            &black[..]
+        } else {
+            colors
+        };
+        for (i, led) in self.leds.iter_mut().enumerate() {
+            let color = colors[i % colors.len()];
             if !led.dir.exists() {
                 led.written = None;
                 continue;
@@ -105,6 +115,10 @@ impl Backend for Multicolor {
 
     fn present(&self) -> bool {
         self.leds.iter().any(|led| led.dir.exists())
+    }
+
+    fn segments(&self) -> usize {
+        self.leds.len()
     }
 
     fn forget(&mut self) {
@@ -147,7 +161,7 @@ pub(crate) mod tests {
             },
             sysfs.path(),
         );
-        backend.apply(Rgb(1, 2, 3), 180).unwrap();
+        backend.apply(&[Rgb(1, 2, 3)], 180).unwrap();
         assert_eq!(read(&bgr, "multi_intensity"), "3 2 1");
         assert_eq!(read(&rgb, "multi_intensity"), "1 2 3");
         assert_eq!(read(&bgr, "brightness"), "180");
@@ -163,11 +177,11 @@ pub(crate) mod tests {
             },
             sysfs.path(),
         );
-        backend.apply(Rgb(0, 0, 0), 255).unwrap();
+        backend.apply(&[Rgb(0, 0, 0)], 255).unwrap();
         assert_eq!(read(&led, "brightness"), "1023");
-        backend.apply(Rgb(0, 0, 0), 1).unwrap();
+        backend.apply(&[Rgb(0, 0, 0)], 1).unwrap();
         assert_eq!(read(&led, "brightness"), "4");
-        backend.apply(Rgb(0, 0, 0), 0).unwrap();
+        backend.apply(&[Rgb(0, 0, 0)], 0).unwrap();
         assert_eq!(read(&led, "brightness"), "0");
     }
 
@@ -181,11 +195,11 @@ pub(crate) mod tests {
             },
             sysfs.path(),
         );
-        backend.apply(Rgb(1, 2, 3), 100).unwrap();
+        backend.apply(&[Rgb(1, 2, 3)], 100).unwrap();
         // Stand-ins for the hardware having moved on (or reset): only changed values are rewritten.
         fs::write(led.join("multi_intensity"), "9 9 9\n").unwrap();
         fs::write(led.join("brightness"), "9\n").unwrap();
-        backend.apply(Rgb(1, 2, 3), 50).unwrap();
+        backend.apply(&[Rgb(1, 2, 3)], 50).unwrap();
         assert_eq!(
             read(&led, "multi_intensity"),
             "9 9 9",
@@ -193,7 +207,7 @@ pub(crate) mod tests {
         );
         assert_eq!(read(&led, "brightness"), "50");
         backend.forget();
-        backend.apply(Rgb(1, 2, 3), 50).unwrap();
+        backend.apply(&[Rgb(1, 2, 3)], 50).unwrap();
         assert_eq!(
             read(&led, "multi_intensity"),
             "1 2 3",
@@ -211,7 +225,7 @@ pub(crate) mod tests {
             sysfs.path(),
         );
         assert!(!backend.present());
-        backend.apply(Rgb(1, 2, 3), 10).unwrap();
+        backend.apply(&[Rgb(1, 2, 3)], 10).unwrap();
         fake_led(sysfs.path(), "rgb:l1", "red green blue", 255);
         assert!(backend.present());
     }
