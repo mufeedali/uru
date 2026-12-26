@@ -1,0 +1,1607 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mufeed Ali <me@mufeed.dev>
+Date: Sat, 26 Dec 2026 14:05:10 +0530
+Subject: [PATCH] feat(display): use mxbrightnessd and mxpowerd
+
+Brightness and automatic brightness go to mxbrightnessd over D-Bus, which owns the backlight and the
+curve, and follow changes made elsewhere. The automatic switch is shown only with a light sensor.
+
+The screen-off time is mxpowerd's org.mechanix.power screen.timeout, with Never as screen.keep_awake,
+through mxconfigd under a manifest for org.mechanix.settings. A timeout set elsewhere is labelled
+by its length rather than as Never.
+
+mxconfig_dart is pinned to the revision of the system libmxconfig: the bindings must match it, and
+earlier revisions reject mxpowerd's nested schema dir.
+---
+ .../display_integration_test.dart             |  10 +-
+ lib/core/utils/helper.dart                    |   7 +-
+ lib/features/display/blocs/display_bloc.dart  |  63 +--
+ lib/features/display/blocs/display_state.dart |  10 +-
+ .../display/data/models/display_change.dart   |  27 ++
+ .../data/repositories/display_repository.dart |  18 +-
+ .../repositories/display_repository_impl.dart | 138 +++++--
+ .../data/services/brightness_service.dart     |  70 ++++
+ .../display/data/services/power_schema.dart   |  29 ++
+ .../presentation/screens/display_screen.dart  |  23 +-
+ lib/l10n/app_en.arb                           |  12 +
+ lib/l10n/app_localizations.dart               |  12 +
+ lib/l10n/app_localizations_en.dart            |  16 +
+ packaging/mxconfig/org.mechanix.settings.toml |   7 +
+ packaging/nfpm/nfpm.yaml                      |   2 +
+ pubspec.lock                                  |   4 +-
+ pubspec.yaml                                  |   3 +-
+ test/core/utils/helper_test.dart              |   6 +-
+ .../display/blocs/display_bloc_test.dart      | 114 +++---
+ .../display_repository_impl_test.dart         | 366 ++++++++----------
+ .../screens/display_screen_test.dart          |  65 +++-
+ .../screens/screen_off_time_screen_test.dart  |  12 +-
+ 22 files changed, 624 insertions(+), 390 deletions(-)
+ create mode 100644 lib/features/display/data/models/display_change.dart
+ create mode 100644 lib/features/display/data/services/brightness_service.dart
+ create mode 100644 lib/features/display/data/services/power_schema.dart
+ create mode 100644 packaging/mxconfig/org.mechanix.settings.toml
+
+diff --git a/integration_test/display_integration_test.dart b/integration_test/display_integration_test.dart
+index 1e88ce9..b1f6d0f 100644
+--- a/integration_test/display_integration_test.dart
++++ b/integration_test/display_integration_test.dart
+@@ -14,8 +14,7 @@ import 'package:mechanix_settings/features/display/presentation/screens/screen_o
+ import 'package:mechanix_settings/features/display/data/repositories/display_repository.dart';
+ import 'package:mechanix_settings/features/display/blocs/display_bloc.dart';
+ import 'package:mechanix_settings/features/display/blocs/display_event.dart';
+-import 'package:mechanix_settings/generated/settingsapp.dart';
+-import 'package:mxconfig_dart/mxconfig.dart';
++import 'package:mechanix_settings/features/display/data/models/display_change.dart';
+ import 'package:widgets/widgets.dart';
+ 
+ import 'package:mechanix_settings/features/wireless/data/repositories/wireless_repository.dart';
+@@ -85,10 +84,13 @@ class FakeDisplayRepository implements DisplayRepository {
+   }
+ 
+   @override
+-  Stream<SettingsappChange> changes() => const Stream.empty();
++  Future<bool> getAutoBrightnessAvailable() async => true;
+ 
+   @override
+-  Stream<WriteFailure> watchWriteFailed() => const Stream.empty();
++  Stream<DisplayChange> changes() => const Stream.empty();
++
++  @override
++  Stream<ScreenTimeoutChange> watchWriteFailed() => const Stream.empty();
+ 
+   @override
+   Future<void> close() async {
+diff --git a/lib/core/utils/helper.dart b/lib/core/utils/helper.dart
+index f7f7594..f72fb73 100644
+--- a/lib/core/utils/helper.dart
++++ b/lib/core/utils/helper.dart
+@@ -183,7 +183,12 @@ String getScreenTimeoutLabel(AppLocalizations l10n, int seconds) {
+       return l10n.screenOffTwoMinutes;
+     case 300:
+       return l10n.screenOffFiveMinutes;
+-    default:
++    case <= 0:
+       return l10n.screenOffNever;
++    // Set elsewhere (mxpowerd allows 10 s to 30 min).
++    default:
++      return seconds % 60 == 0
++          ? l10n.screenOffMinutes(seconds ~/ 60)
++          : l10n.screenOffSeconds(seconds);
+   }
+ }
+diff --git a/lib/features/display/blocs/display_bloc.dart b/lib/features/display/blocs/display_bloc.dart
+index 6b335e2..25ea776 100644
+--- a/lib/features/display/blocs/display_bloc.dart
++++ b/lib/features/display/blocs/display_bloc.dart
+@@ -1,10 +1,9 @@
+ import 'package:flutter_bloc/flutter_bloc.dart';
+ import 'package:mechanix_settings/core/exceptions/display_exceptions.dart';
+ import 'package:mechanix_settings/core/utils/app_logger.dart';
++import 'package:mechanix_settings/features/display/data/models/display_change.dart';
+ import 'package:mechanix_settings/features/display/data/models/display_enums.dart';
+ import 'package:mechanix_settings/features/display/data/repositories/display_repository.dart';
+-import 'package:mechanix_settings/generated/settingsapp.dart';
+-import 'package:mxconfig_dart/mxconfig.dart';
+ import 'display_event.dart';
+ import 'display_state.dart';
+ 
+@@ -27,17 +26,18 @@ class DisplayBloc extends Bloc<DisplayEvent, DisplayState> {
+ 
+       // Follow changes and write failures made elsewhere until the bloc closes.
+       await Future.wait([
+-        emit.onEach<SettingsappChange>(
++        emit.onEach<DisplayChange>(
+           _displayRepository.changes(),
+           onData: (change) {
+             switch (change) {
+-              case DisplayBrightnessChange(:final value):
+-                emit(state.copyWith(brightness: value / 254));
+-              case DisplayAutoBrightnessChange(:final value):
++              case BrightnessChange(:final value):
++                emit(state.copyWith(brightness: value));
++              case AutoBrightnessChange(:final value):
+                 emit(state.copyWith(isAutoBrightness: value));
+-              case DisplayScreenTimeoutChange(:final value):
++              case AutoBrightnessAvailableChange(:final value):
++                emit(state.copyWith(isAutoBrightnessAvailable: value));
++              case ScreenTimeoutChange(:final value):
+                 emit(state.copyWith(screenTimeout: value));
+-              default:
+             }
+           },
+           onError: (e, stack) => AppLogger.e(
+@@ -46,41 +46,17 @@ class DisplayBloc extends Bloc<DisplayEvent, DisplayState> {
+             stack: stack,
+           ),
+         ),
+-        emit.onEach<WriteFailure>(
++        emit.onEach<ScreenTimeoutChange>(
+           _displayRepository.watchWriteFailed(),
+-          onData: (failure) {
+-            AppLogger.e("DisplayBloc: Write failure: ${failure.error}");
+-            for (final change in failure.current) {
+-              switch (SettingsappChange.from(change)) {
+-                case DisplayBrightnessChange(:final value):
+-                  emit(
+-                    state.copyWith(
+-                      status: DisplayStatus.error,
+-                      error: DisplayError.setBrightnessFailed,
+-                      brightness: value / 254,
+-                    ),
+-                  );
+-                case DisplayAutoBrightnessChange(:final value):
+-                  emit(
+-                    state.copyWith(
+-                      status: DisplayStatus.error,
+-                      error: DisplayError.setAutoBrightnessFailed,
+-                      isAutoBrightness: value,
+-                    ),
+-                  );
+-                case DisplayScreenTimeoutChange(:final value):
+-                  emit(
+-                    state.copyWith(
+-                      status: DisplayStatus.error,
+-                      error: DisplayError.setScreenTimeoutFailed,
+-                      screenTimeout: value,
+-                    ),
+-                  );
+-                default:
+-                  // Ignore non-display changes from the shared namespace.
+-                  break;
+-              }
+-            }
++          onData: (current) {
++            AppLogger.e("DisplayBloc: Screen timeout write failed");
++            emit(
++              state.copyWith(
++                status: DisplayStatus.error,
++                error: DisplayError.setScreenTimeoutFailed,
++                screenTimeout: current.value,
++              ),
++            );
+           },
+           onError: (e, stack) => AppLogger.e(
+             "DisplayBloc: Error watching write failures",
+@@ -125,6 +101,8 @@ class DisplayBloc extends Bloc<DisplayEvent, DisplayState> {
+     DisplayError? loadError;
+     double? brightness;
+     bool? autoBrightness;
++    final autoBrightnessAvailable = await _displayRepository
++        .getAutoBrightnessAvailable();
+     int? screenTimeout;
+ 
+     // Brightness
+@@ -188,6 +166,7 @@ class DisplayBloc extends Bloc<DisplayEvent, DisplayState> {
+       state.copyWith(
+         brightness: brightness,
+         isAutoBrightness: autoBrightness,
++        isAutoBrightnessAvailable: autoBrightnessAvailable,
+         screenTimeout: screenTimeout,
+         status: loadError == null ? DisplayStatus.loaded : DisplayStatus.error,
+         error: loadError,
+diff --git a/lib/features/display/blocs/display_state.dart b/lib/features/display/blocs/display_state.dart
+index 06a1907..3fb0aac 100644
+--- a/lib/features/display/blocs/display_state.dart
++++ b/lib/features/display/blocs/display_state.dart
+@@ -4,6 +4,9 @@ import 'package:mechanix_settings/features/display/data/models/display_enums.dar
+ class DisplayState extends Equatable {
+   final double brightness;
+   final bool isAutoBrightness;
++
++  /// Whether there is a light sensor; without one the page offers no automatic mode.
++  final bool isAutoBrightnessAvailable;
+   final int screenTimeout;
+   final DisplayStatus status;
+   final DisplayError? error;
+@@ -11,7 +14,8 @@ class DisplayState extends Equatable {
+   const DisplayState({
+     this.brightness = 0.5,
+     this.isAutoBrightness = true,
+-    this.screenTimeout = 30,
++    this.isAutoBrightnessAvailable = true,
++    this.screenTimeout = 60,
+     this.status = DisplayStatus.initial,
+     this.error,
+   });
+@@ -19,6 +23,7 @@ class DisplayState extends Equatable {
+   DisplayState copyWith({
+     double? brightness,
+     bool? isAutoBrightness,
++    bool? isAutoBrightnessAvailable,
+     int? screenTimeout,
+     DisplayStatus? status,
+     DisplayError? error,
+@@ -26,6 +31,8 @@ class DisplayState extends Equatable {
+     return DisplayState(
+       brightness: brightness ?? this.brightness,
+       isAutoBrightness: isAutoBrightness ?? this.isAutoBrightness,
++      isAutoBrightnessAvailable:
++          isAutoBrightnessAvailable ?? this.isAutoBrightnessAvailable,
+       screenTimeout: screenTimeout ?? this.screenTimeout,
+       status: status ?? this.status,
+       error: error,
+@@ -36,6 +43,7 @@ class DisplayState extends Equatable {
+   List<Object?> get props => [
+     brightness,
+     isAutoBrightness,
++    isAutoBrightnessAvailable,
+     screenTimeout,
+     status,
+     error,
+diff --git a/lib/features/display/data/models/display_change.dart b/lib/features/display/data/models/display_change.dart
+new file mode 100644
+index 0000000..dbad06f
+--- /dev/null
++++ b/lib/features/display/data/models/display_change.dart
+@@ -0,0 +1,27 @@
++/// A display setting that changed, from mxbrightnessd or mxpowerd's settings.
++sealed class DisplayChange {
++  const DisplayChange();
++}
++
++/// Perceived brightness, 0.0-1.0.
++final class BrightnessChange extends DisplayChange {
++  final double value;
++  const BrightnessChange(this.value);
++}
++
++final class AutoBrightnessChange extends DisplayChange {
++  final bool value;
++  const AutoBrightnessChange(this.value);
++}
++
++/// Whether the device has a light sensor to follow.
++final class AutoBrightnessAvailableChange extends DisplayChange {
++  final bool value;
++  const AutoBrightnessAvailableChange(this.value);
++}
++
++/// Seconds before the screen goes off; 0 means never (keep awake).
++final class ScreenTimeoutChange extends DisplayChange {
++  final int value;
++  const ScreenTimeoutChange(this.value);
++}
+diff --git a/lib/features/display/data/repositories/display_repository.dart b/lib/features/display/data/repositories/display_repository.dart
+index 22f3de2..51d4fdb 100644
+--- a/lib/features/display/data/repositories/display_repository.dart
++++ b/lib/features/display/data/repositories/display_repository.dart
+@@ -1,15 +1,25 @@
+-import 'package:mechanix_settings/generated/settingsapp.dart';
+-import 'package:mxconfig_dart/mxconfig.dart';
++import 'package:mechanix_settings/features/display/data/models/display_change.dart';
+ 
+ abstract class DisplayRepository {
+   Future<void> init();
++
++  /// Perceived brightness, 0.0-1.0.
+   Future<double> getBrightness();
+   Future<void> setBrightness(double brightness);
+   Future<bool> getAutoBrightness();
+   Future<void> setAutoBrightness(bool enabled);
++
++  /// Whether there is a light sensor for automatic brightness to follow.
++  Future<bool> getAutoBrightnessAvailable();
++
++  /// Seconds before the screen goes off for being idle; 0 means never.
+   Future<int> getScreenTimeout();
+   Future<void> setScreenTimeout(int timeoutSeconds);
+-  Stream<SettingsappChange> changes();
+-  Stream<WriteFailure> watchWriteFailed();
++
++  /// Every display setting change, from this app or elsewhere.
++  Stream<DisplayChange> changes();
++
++  /// A screen-off time write that failed, with the value it holds now.
++  Stream<ScreenTimeoutChange> watchWriteFailed();
+   Future<void> close();
+ }
+diff --git a/lib/features/display/data/repositories/display_repository_impl.dart b/lib/features/display/data/repositories/display_repository_impl.dart
+index 40c6740..574e1cb 100644
+--- a/lib/features/display/data/repositories/display_repository_impl.dart
++++ b/lib/features/display/data/repositories/display_repository_impl.dart
+@@ -1,22 +1,44 @@
++import 'dart:async';
++
+ import 'package:mechanix_settings/core/exceptions/display_exceptions.dart';
+ import 'package:mechanix_settings/core/utils/app_logger.dart';
+-import 'package:mechanix_settings/generated/settingsapp.dart';
++import 'package:mechanix_settings/features/display/data/models/display_change.dart';
++import 'package:mechanix_settings/features/display/data/services/brightness_service.dart';
++import 'package:mechanix_settings/features/display/data/services/power_schema.dart';
+ import 'package:mxconfig_dart/mxconfig.dart';
+ import 'display_repository.dart';
+ 
++/// Brightness and auto-brightness are mxbrightnessd's (over D-Bus, which applies a level to the
++/// curve or the manual setting as the mode wants); the screen-off time is mxpowerd's
++/// `org.mechanix.power` settings, where "never" is `screen.keep_awake`.
+ class DisplayRepositoryImpl implements DisplayRepository {
+-  final Future<Settingsapp> Function() _openSettings;
+-  Future<Settingsapp>? _opening;
++  static const _timeoutKey = 'screen.timeout';
++  static const _keepAwakeKey = 'screen.keep_awake';
++  static const _minTimeout = 10;
++  static const _maxTimeout = 1800;
++  static const _defaultTimeout = 60;
++
++  final BrightnessService _brightness;
++  final Future<Settings> Function() _openPower;
++  Future<Settings>? _opening;
+ 
+-  DisplayRepositoryImpl({Future<Settingsapp> Function()? openSettings})
+-    : _openSettings = openSettings ?? Settingsapp.open;
++  DisplayRepositoryImpl({
++    BrightnessService? brightness,
++    Future<Settings> Function()? openPower,
++  }) : _brightness = brightness ?? BrightnessService(),
++       _openPower = openPower ?? _openPowerSettings;
++
++  static Future<Settings> _openPowerSettings() {
++    // A shared namespace: mxconfigd checks this app's manifest for it.
++    Settings.appId ??= settingsAppId;
++    return Settings.open(powerNamespace, schema: powerSchema);
++  }
+ 
+-  /// Opens the settings on first use and shares that open between callers,
+-  /// since the bloc may read before [init] has finished.
+-  Future<Display> _display() async {
+-    final opening = _opening ??= _openSettings();
++  /// Opens mxpowerd's settings on first use and shares that open between callers.
++  Future<Settings> _power() async {
++    final opening = _opening ??= _openPower();
+     try {
+-      return (await opening).display;
++      return await opening;
+     } catch (_) {
+       // Let the next call retry rather than replay the failure.
+       if (identical(_opening, opening)) _opening = null;
+@@ -24,10 +46,14 @@ class DisplayRepositoryImpl implements DisplayRepository {
+     }
+   }
+ 
++  static int _timeoutOf(Settings s) => (s.getBool(_keepAwakeKey) ?? false)
++      ? 0
++      : (s.getInt(_timeoutKey) ?? _defaultTimeout);
++
+   @override
+   Future<void> init() async {
+     try {
+-      await _display();
++      await _power();
+       AppLogger.d("DisplayRepositoryImpl initialized successfully");
+     } catch (e, stackTrace) {
+       AppLogger.e(
+@@ -41,10 +67,10 @@ class DisplayRepositoryImpl implements DisplayRepository {
+   @override
+   Future<double> getBrightness() async {
+     try {
+-      return (await _display()).brightness / 254;
++      return await _brightness.brightness();
+     } catch (e, stackTrace) {
+       AppLogger.e(
+-        "Error getting brightness from settings: $e",
++        "Error getting brightness from mxbrightnessd: $e",
+         stack: stackTrace,
+       );
+       throw const GetBrightnessException();
+@@ -53,11 +79,8 @@ class DisplayRepositoryImpl implements DisplayRepository {
+ 
+   @override
+   Future<void> setBrightness(double brightness) async {
+-    final clamped = brightness.clamp(0.0, 1.0);
+-
+     try {
+-      (await _display()).setBrightness((clamped * 254).round());
+-      AppLogger.i("Brightness set to $clamped");
++      await _brightness.setBrightness(brightness.clamp(0.0, 1.0));
+     } catch (e, stackTrace) {
+       AppLogger.e("Failed to set brightness: $e", stack: stackTrace);
+       throw const SetBrightnessException();
+@@ -67,10 +90,10 @@ class DisplayRepositoryImpl implements DisplayRepository {
+   @override
+   Future<bool> getAutoBrightness() async {
+     try {
+-      return (await _display()).autoBrightness;
++      return await _brightness.auto();
+     } catch (e, stackTrace) {
+       AppLogger.e(
+-        "Error getting auto-brightness from settings: $e",
++        "Error getting auto-brightness from mxbrightnessd: $e",
+         stack: stackTrace,
+       );
+       throw const GetAutoBrightnessException();
+@@ -80,7 +103,7 @@ class DisplayRepositoryImpl implements DisplayRepository {
+   @override
+   Future<void> setAutoBrightness(bool enabled) async {
+     try {
+-      (await _display()).setAutoBrightness(enabled);
++      await _brightness.setAuto(enabled);
+       AppLogger.i("AutoBrightness set to $enabled");
+     } catch (e, stackTrace) {
+       AppLogger.e("Failed to set auto-brightness: $e", stack: stackTrace);
+@@ -89,14 +112,25 @@ class DisplayRepositoryImpl implements DisplayRepository {
+   }
+ 
+   @override
+-  Future<int> getScreenTimeout() async {
++  Future<bool> getAutoBrightnessAvailable() async {
+     try {
+-      return (await _display()).screenTimeout;
++      return await _brightness.autoAvailable();
+     } catch (e, stackTrace) {
++      // Without the answer, offer the switch: mxbrightnessd treats auto as manual anyway.
+       AppLogger.e(
+-        "Error getting screen timeout from settings: $e",
++        "Error asking mxbrightnessd for a light sensor: $e",
+         stack: stackTrace,
+       );
++      return true;
++    }
++  }
++
++  @override
++  Future<int> getScreenTimeout() async {
++    try {
++      return _timeoutOf(await _power());
++    } catch (e, stackTrace) {
++      AppLogger.e("Error getting screen timeout: $e", stack: stackTrace);
+       throw const GetScreenTimeoutException();
+     }
+   }
+@@ -104,7 +138,16 @@ class DisplayRepositoryImpl implements DisplayRepository {
+   @override
+   Future<void> setScreenTimeout(int timeoutSeconds) async {
+     try {
+-      (await _display()).setScreenTimeout(timeoutSeconds);
++      final power = await _power();
++      if (timeoutSeconds <= 0) {
++        power.setBool(_keepAwakeKey, true);
++      } else {
++        power.setInt(
++          _timeoutKey,
++          timeoutSeconds.clamp(_minTimeout, _maxTimeout),
++        );
++        power.setBool(_keepAwakeKey, false);
++      }
+       AppLogger.i("ScreenTimeout set to $timeoutSeconds");
+     } catch (e, stackTrace) {
+       AppLogger.e("Failed to set screen timeout: $e", stack: stackTrace);
+@@ -113,15 +156,47 @@ class DisplayRepositoryImpl implements DisplayRepository {
+   }
+ 
+   @override
+-  Stream<SettingsappChange> changes() async* {
+-    final opening = _opening ??= _openSettings();
+-    yield* (await opening).changes();
++  Stream<DisplayChange> changes() {
++    late final StreamController<DisplayChange> controller;
++    final subscriptions = <StreamSubscription<Object?>>[];
++    controller = StreamController<DisplayChange>(
++      onListen: () async {
++        subscriptions.add(
++          _brightness.changes().listen(
++            controller.add,
++            onError: controller.addError,
++          ),
++        );
++        try {
++          final power = await _power();
++          subscriptions.add(
++            power
++                .watch()
++                .where((c) => c.key == _timeoutKey || c.key == _keepAwakeKey)
++                .listen(
++                  (_) => controller.add(ScreenTimeoutChange(_timeoutOf(power))),
++                  onError: controller.addError,
++                ),
++          );
++        } catch (e, stack) {
++          controller.addError(e, stack);
++        }
++      },
++      onCancel: () async {
++        for (final s in subscriptions) {
++          await s.cancel();
++        }
++      },
++    );
++    return controller.stream;
+   }
+ 
+   @override
+-  Stream<WriteFailure> watchWriteFailed() async* {
+-    final opening = _opening ??= _openSettings();
+-    yield* (await opening).settings.watchWriteFailed();
++  Stream<ScreenTimeoutChange> watchWriteFailed() async* {
++    final power = await _power();
++    yield* power.watchWriteFailed().map(
++      (_) => ScreenTimeoutChange(_timeoutOf(power)),
++    );
+   }
+ 
+   @override
+@@ -129,7 +204,8 @@ class DisplayRepositoryImpl implements DisplayRepository {
+     try {
+       final opening = _opening;
+       _opening = null;
+-      (await opening)?.settings.dispose();
++      (await opening)?.dispose();
++      await _brightness.close();
+     } catch (e, stackTrace) {
+       AppLogger.e("Error closing DisplayRepository: $e", stack: stackTrace);
+       throw const DisplayCloseException();
+diff --git a/lib/features/display/data/services/brightness_service.dart b/lib/features/display/data/services/brightness_service.dart
+new file mode 100644
+index 0000000..ace41c9
+--- /dev/null
++++ b/lib/features/display/data/services/brightness_service.dart
+@@ -0,0 +1,70 @@
++import 'dart:async';
++
++import 'package:dbus/dbus.dart';
++import 'package:mechanix_settings/features/display/data/models/display_change.dart';
++
++/// mxbrightnessd on the session bus: it owns the backlight and the auto-brightness setting, and
++/// applies a brightness to the curve or the manual level as the mode wants.
++class BrightnessService {
++  static const String busName = 'org.mechanix.Brightness';
++  static const String objectPath = '/org/mechanix/Brightness';
++  static const String interface = 'org.mechanix.Brightness';
++
++  final DBusClient? _injectedClient;
++  DBusClient? _client;
++  DBusRemoteObject? _object;
++
++  BrightnessService({DBusClient? client}) : _injectedClient = client;
++
++  DBusRemoteObject get _remote {
++    _client ??= _injectedClient ?? DBusClient.session();
++    return _object ??= DBusRemoteObject(
++      _client!,
++      name: busName,
++      path: DBusObjectPath(objectPath),
++    );
++  }
++
++  Future<DBusValue> _get(String name) => _remote.getProperty(interface, name);
++
++  /// Perceived brightness, 0.0-1.0.
++  Future<double> brightness() async =>
++      (await _get('Brightness') as DBusDouble).value;
++
++  Future<void> setBrightness(double value) => _remote.setProperty(
++    interface,
++    'Brightness',
++    DBusDouble(value.clamp(0.0, 1.0)),
++  );
++
++  Future<bool> auto() async => (await _get('Auto') as DBusBoolean).value;
++
++  Future<void> setAuto(bool enabled) =>
++      _remote.setProperty(interface, 'Auto', DBusBoolean(enabled));
++
++  /// False when there is no light sensor; automatic mode then acts as manual.
++  Future<bool> autoAvailable() async =>
++      (await _get('AutoAvailable') as DBusBoolean).value;
++
++  /// Brightness, Auto and AutoAvailable as they change, from Settings or elsewhere (the launcher's
++  /// quick settings, the brightness keys).
++  Stream<DisplayChange> changes() => _remote.propertiesChanged
++      .where((s) => s.propertiesInterface == interface)
++      .expand(
++        (s) => [
++          for (final MapEntry(:key, :value) in s.changedProperties.entries)
++            if (key == 'Brightness' && value is DBusDouble)
++              BrightnessChange(value.value)
++            else if (key == 'Auto' && value is DBusBoolean)
++              AutoBrightnessChange(value.value)
++            else if (key == 'AutoAvailable' && value is DBusBoolean)
++              AutoBrightnessAvailableChange(value.value),
++        ],
++      );
++
++  Future<void> close() async {
++    if (_injectedClient == null) await _client?.close();
++    _client = null;
++    _object = null;
++  }
++}
+diff --git a/lib/features/display/data/services/power_schema.dart b/lib/features/display/data/services/power_schema.dart
+new file mode 100644
+index 0000000..2145817
+--- /dev/null
++++ b/lib/features/display/data/services/power_schema.dart
+@@ -0,0 +1,29 @@
++// mxpowerd's settings, which own the screen-off time. mxconfig opens a namespace with the schema
++// the client was built with: keep this a copy of mxpowerd's schema/org.mechanix.power.toml.
++const String powerNamespace = 'org.mechanix.power';
++
++/// The app id mxconfigd checks manifests for (packaging/mxconfig/org.mechanix.settings.toml).
++const String settingsAppId = 'org.mechanix.settings';
++
++const String powerSchema =
++    'namespace = "org.mechanix.power"\n'
++    'version = 1\n'
++    'dir = "mechanix/power"\n'
++    '\n'
++    '[groups.screen]\n'
++    'label = "Screen"\n'
++    'order = 10\n'
++    '\n'
++    '[keys.screen.timeout]\n'
++    'type = "integer"\n'
++    'default = 60\n'
++    'min = 10\n'
++    'max = 1800\n'
++    'label = "Screen timeout"\n'
++    'description = "Seconds without input before the screen goes off. It dims a few seconds before (a fifth of the timeout, at most 7 s) and locks 5 s after. Keep awake overrides it."\n'
++    '\n'
++    '[keys.screen.keep_awake]\n'
++    'type = "bool"\n'
++    'default = false\n'
++    'label = "Keep awake"\n'
++    'description = "The user keeps the screen on: it neither dims nor goes off for being idle, and the device doesn\'t sleep for it. Apps may still ask for the same on their own."\n';
+diff --git a/lib/features/display/presentation/screens/display_screen.dart b/lib/features/display/presentation/screens/display_screen.dart
+index 252e699..7aa164c 100644
+--- a/lib/features/display/presentation/screens/display_screen.dart
++++ b/lib/features/display/presentation/screens/display_screen.dart
+@@ -97,15 +97,20 @@ class DisplayScreen extends StatelessWidget {
+                   child: _BrightnessSlider(),
+                 ),
+ 
+-                // Auto brightness
+-                MechanixListTile(
+-                  contentPadding: const EdgeInsets.symmetric(
+-                    vertical: 18,
+-                    horizontal: 24,
+-                  ),
+-                  height: 76,
+-                  labelText: l10n.autoBrightness,
+-                  trailingWidgets: const [_AutoBrightnessSwitch()],
++                // Auto brightness, only with a light sensor to follow
++                BlocSelector<DisplayBloc, DisplayState, bool>(
++                  selector: (state) => state.isAutoBrightnessAvailable,
++                  builder: (context, available) => !available
++                      ? const SizedBox.shrink()
++                      : MechanixListTile(
++                          contentPadding: const EdgeInsets.symmetric(
++                            vertical: 18,
++                            horizontal: 24,
++                          ),
++                          height: 76,
++                          labelText: l10n.autoBrightness,
++                          trailingWidgets: const [_AutoBrightnessSwitch()],
++                        ),
+                 ),
+ 
+                 // Screen off time
+diff --git a/lib/l10n/app_en.arb b/lib/l10n/app_en.arb
+index cc4ea8a..2b3dbe9 100644
+--- a/lib/l10n/app_en.arb
++++ b/lib/l10n/app_en.arb
+@@ -745,6 +745,18 @@
+   "screenOffTwoMinutes": "2 minutes",
+   "screenOffFiveMinutes": "5 minutes",
+   "screenOffNever": "Never",
++  "screenOffMinutes": "{count, plural, =1{1 minute} other{{count} minutes}}",
++  "@screenOffMinutes": {
++    "placeholders": {
++      "count": {"type": "int"}
++    }
++  },
++  "screenOffSeconds": "{count} seconds",
++  "@screenOffSeconds": {
++    "placeholders": {
++      "count": {"type": "int"}
++    }
++  },
+   "failedToGetDisplaySettings": "Failed to retrieve display settings.",
+   "failedToUpdateBrightness": "Failed to update brightness.",
+   "failedToUpdateAutoBrightness": "Failed to update auto brightness.",
+diff --git a/lib/l10n/app_localizations.dart b/lib/l10n/app_localizations.dart
+index 1370fac..9896218 100644
+--- a/lib/l10n/app_localizations.dart
++++ b/lib/l10n/app_localizations.dart
+@@ -2062,6 +2062,18 @@ abstract class AppLocalizations {
+   /// **'Never'**
+   String get screenOffNever;
+ 
++  /// No description provided for @screenOffMinutes.
++  ///
++  /// In en, this message translates to:
++  /// **'{count, plural, =1{1 minute} other{{count} minutes}}'**
++  String screenOffMinutes(int count);
++
++  /// No description provided for @screenOffSeconds.
++  ///
++  /// In en, this message translates to:
++  /// **'{count} seconds'**
++  String screenOffSeconds(int count);
++
+   /// No description provided for @failedToGetDisplaySettings.
+   ///
+   /// In en, this message translates to:
+diff --git a/lib/l10n/app_localizations_en.dart b/lib/l10n/app_localizations_en.dart
+index 83bbfbe..9112b7e 100644
+--- a/lib/l10n/app_localizations_en.dart
++++ b/lib/l10n/app_localizations_en.dart
+@@ -1094,6 +1094,22 @@ class AppLocalizationsEn extends AppLocalizations {
+   @override
+   String get screenOffNever => 'Never';
+ 
++  @override
++  String screenOffMinutes(int count) {
++    String _temp0 = intl.Intl.pluralLogic(
++      count,
++      locale: localeName,
++      other: '$count minutes',
++      one: '1 minute',
++    );
++    return '$_temp0';
++  }
++
++  @override
++  String screenOffSeconds(int count) {
++    return '$count seconds';
++  }
++
+   @override
+   String get failedToGetDisplaySettings =>
+       'Failed to retrieve display settings.';
+diff --git a/packaging/mxconfig/org.mechanix.settings.toml b/packaging/mxconfig/org.mechanix.settings.toml
+new file mode 100644
+index 0000000..7d0950c
+--- /dev/null
++++ b/packaging/mxconfig/org.mechanix.settings.toml
+@@ -0,0 +1,7 @@
++# Shared settings Mechanix Settings edits. Installed as /usr/share/mxconfig/manifests/org.mechanix.settings.toml.
++client = "org.mechanix.settings"
++
++# Display: the screen-off time and keep awake, which mxpowerd applies.
++[[settings]]
++namespace = "org.mechanix.power"
++access = "read-write"
+diff --git a/packaging/nfpm/nfpm.yaml b/packaging/nfpm/nfpm.yaml
+index 05faeb4..c69b7cc 100644
+--- a/packaging/nfpm/nfpm.yaml
++++ b/packaging/nfpm/nfpm.yaml
+@@ -37,6 +37,8 @@ contents:
+     dst: /usr/share/applications/org.mechanix.settings.BluetoothSend.desktop
+   - src: ./org.mechanix.settings.BluetoothSend.service
+     dst: /usr/share/dbus-1/services/org.mechanix.settings.BluetoothSend.service
++  - src: ./packaging/mxconfig/org.mechanix.settings.toml
++    dst: /usr/share/mxconfig/manifests/org.mechanix.settings.toml
+   - src: ./assets/desktop_icon.png
+     dst: /usr/share/icons/hicolor/48x48/apps/org.mechanix.settings.png
+ 
+diff --git a/pubspec.lock b/pubspec.lock
+index 496cca4..f474a31 100644
+--- a/pubspec.lock
++++ b/pubspec.lock
+@@ -411,8 +411,8 @@ packages:
+     dependency: "direct main"
+     description:
+       path: "packages/mxconfig_dart"
+-      ref: main
+-      resolved-ref: c8f48426345e5dcc7e46ea29787a7ae706f9a82a
++      ref: f6c7ee161380ff00879f849765bb6c2acd293bf0
++      resolved-ref: f6c7ee161380ff00879f849765bb6c2acd293bf0
+       url: "https://github.com/mecha-org/mxconfig"
+     source: git
+     version: "0.1.0"
+diff --git a/pubspec.yaml b/pubspec.yaml
+index 11c4b54..6219f7c 100644
+--- a/pubspec.yaml
++++ b/pubspec.yaml
+@@ -59,7 +59,8 @@ dependencies:
+     git:
+       url: https://github.com/mecha-org/mxconfig
+       path: packages/mxconfig_dart
+-      ref: main
++      # The system libmxconfig and mxpowerd are built from this revision; FRB bindings must match.
++      ref: f6c7ee161380ff00879f849765bb6c2acd293bf0
+ 
+ dev_dependencies:
+   flutter_test:
+diff --git a/test/core/utils/helper_test.dart b/test/core/utils/helper_test.dart
+index faedf00..4df4e5d 100644
+--- a/test/core/utils/helper_test.dart
++++ b/test/core/utils/helper_test.dart
+@@ -16,8 +16,10 @@ void main() {
+       expect(getScreenTimeoutLabel(l10n, 0), l10n.screenOffNever);
+     });
+ 
+-    test('falls back to Never for an unsupported timeout', () {
+-      expect(getScreenTimeoutLabel(l10n, 45), l10n.screenOffNever);
++    test('labels a timeout set elsewhere by its length', () {
++      expect(getScreenTimeoutLabel(l10n, 45), l10n.screenOffSeconds(45));
++      expect(getScreenTimeoutLabel(l10n, 600), l10n.screenOffMinutes(10));
++      expect(getScreenTimeoutLabel(l10n, 0), l10n.screenOffNever);
+     });
+   });
+ }
+diff --git a/test/features/display/blocs/display_bloc_test.dart b/test/features/display/blocs/display_bloc_test.dart
+index 25d2f02..4effc92 100644
+--- a/test/features/display/blocs/display_bloc_test.dart
++++ b/test/features/display/blocs/display_bloc_test.dart
+@@ -1,17 +1,15 @@
+ import 'dart:async';
+-import 'dart:io';
+ 
+ import 'package:bloc_test/bloc_test.dart';
+ import 'package:flutter_test/flutter_test.dart';
+ import 'package:mechanix_settings/core/exceptions/display_exceptions.dart';
++import 'package:mechanix_settings/features/display/data/models/display_change.dart';
+ import 'package:mechanix_settings/features/display/data/models/display_enums.dart';
+ import 'package:mechanix_settings/features/display/data/repositories/display_repository.dart';
+ import 'package:mechanix_settings/features/display/blocs/display_bloc.dart';
+ import 'package:mechanix_settings/features/display/blocs/display_event.dart';
+ import 'package:mechanix_settings/features/display/blocs/display_state.dart';
+-import 'package:mechanix_settings/generated/settingsapp.dart';
+ import 'package:mocktail/mocktail.dart';
+-import 'package:mxconfig_dart/mxconfig.dart';
+ 
+ class MockDisplayRepository extends Mock implements DisplayRepository {}
+ 
+@@ -21,10 +19,15 @@ void main() {
+ 
+   setUp(() {
+     mockRepository = MockDisplayRepository();
+-    when(() => mockRepository.changes()).thenAnswer((_) => const Stream.empty());
++    when(
++      () => mockRepository.changes(),
++    ).thenAnswer((_) => const Stream.empty());
+     when(
+       () => mockRepository.watchWriteFailed(),
+     ).thenAnswer((_) => const Stream.empty());
++    when(
++      () => mockRepository.getAutoBrightnessAvailable(),
++    ).thenAnswer((_) async => true);
+     displayBloc = DisplayBloc(mockRepository);
+   });
+ 
+@@ -36,7 +39,7 @@ void main() {
+     test('initial state is correct', () {
+       expect(displayBloc.state.brightness, equals(0.5));
+       expect(displayBloc.state.isAutoBrightness, isTrue);
+-      expect(displayBloc.state.screenTimeout, equals(30));
++      expect(displayBloc.state.screenTimeout, equals(60));
+       expect(displayBloc.state.status, equals(DisplayStatus.initial));
+       expect(displayBloc.state.error, isNull);
+     });
+@@ -305,84 +308,73 @@ void main() {
+     );
+   });
+ 
+-  group('WatchWriteFailed', () {
+-    const libPath = '/home/batman/Work/mxconfig/target/release/libmxconfig.so';
+-    late Directory tempDir;
+-    late Settings settings;
+-
+-    setUp(() async {
+-      tempDir = Directory.systemTemp.createTempSync();
+-      settings = await Settings.openIn(
+-        userDir: tempDir.path,
+-        schemaToml: schema,
+-        libraryPath: File(libPath).existsSync() ? libPath : null,
+-      );
+-    });
+-
+-    tearDown(() {
+-      settings.dispose();
+-      try {
+-        tempDir.deleteSync(recursive: true);
+-      } catch (_) {}
+-    });
+-
+-    test('propagates brightness write failure to the bloc', () async {
+-      final failureController = StreamController<WriteFailure>();
+-      addTearDown(failureController.close);
++  group('Changes made elsewhere', () {
++    late StreamController<DisplayChange> changes;
++    late StreamController<ScreenTimeoutChange> failures;
+ 
++    setUp(() {
++      changes = StreamController<DisplayChange>();
++      failures = StreamController<ScreenTimeoutChange>();
+       when(() => mockRepository.init()).thenAnswer((_) async {});
++      when(() => mockRepository.changes()).thenAnswer((_) => changes.stream);
+       when(
+         () => mockRepository.watchWriteFailed(),
+-      ).thenAnswer((_) => failureController.stream);
++      ).thenAnswer((_) => failures.stream);
+       when(() => mockRepository.getBrightness()).thenAnswer((_) async => 0.5);
+       when(
+         () => mockRepository.getAutoBrightness(),
+       ).thenAnswer((_) async => true);
+       when(() => mockRepository.getScreenTimeout()).thenAnswer((_) async => 30);
++    });
++
++    tearDown(() async {
++      await changes.close();
++      await failures.close();
++    });
+ 
++    test('follows brightness, auto mode, sensor and timeout changes', () async {
+       displayBloc.add(const DisplayInit());
+       await pumpEventQueue();
+ 
+-      final failureFuture = settings.watchWriteFailed().first;
+-      settings.setInt('display.brightness', 999);
+-      final failure = await failureFuture;
+-
+-      failureController.add(failure);
++      changes
++        ..add(const BrightnessChange(0.25))
++        ..add(const AutoBrightnessChange(false))
++        ..add(const AutoBrightnessAvailableChange(false))
++        ..add(const ScreenTimeoutChange(0));
+       await pumpEventQueue();
+ 
+-      expect(displayBloc.state.status, equals(DisplayStatus.error));
+-      expect(displayBloc.state.error, equals(DisplayError.setBrightnessFailed));
+-      expect(displayBloc.state.brightness, equals(100 / 254));
++      expect(displayBloc.state.brightness, equals(0.25));
++      expect(displayBloc.state.isAutoBrightness, isFalse);
++      expect(displayBloc.state.isAutoBrightnessAvailable, isFalse);
++      expect(displayBloc.state.screenTimeout, equals(0));
+     });
+ 
+-    test('propagates screen timeout write failure to the bloc', () async {
+-      final failureController = StreamController<WriteFailure>();
+-      addTearDown(failureController.close);
++    test(
++      'a failed screen timeout write reports and restores the value',
++      () async {
++        displayBloc.add(const DisplayInit());
++        await pumpEventQueue();
++
++        failures.add(const ScreenTimeoutChange(120));
++        await pumpEventQueue();
++
++        expect(displayBloc.state.status, equals(DisplayStatus.error));
++        expect(
++          displayBloc.state.error,
++          equals(DisplayError.setScreenTimeoutFailed),
++        );
++        expect(displayBloc.state.screenTimeout, equals(120));
++      },
++    );
+ 
+-      when(() => mockRepository.init()).thenAnswer((_) async {});
+-      when(
+-        () => mockRepository.watchWriteFailed(),
+-      ).thenAnswer((_) => failureController.stream);
+-      when(() => mockRepository.getBrightness()).thenAnswer((_) async => 0.5);
++    test('loads whether automatic brightness is available', () async {
+       when(
+-        () => mockRepository.getAutoBrightness(),
+-      ).thenAnswer((_) async => true);
+-      when(() => mockRepository.getScreenTimeout()).thenAnswer((_) async => 30);
+-
++        () => mockRepository.getAutoBrightnessAvailable(),
++      ).thenAnswer((_) async => false);
+       displayBloc.add(const DisplayInit());
+       await pumpEventQueue();
+ 
+-      final failureFuture = settings.watchWriteFailed().first;
+-      // timeout must be int, sending wrong type causes a write failure with current value
+-      settings.setBool('display.screen_timeout', true);
+-      final failure = await failureFuture;
+-
+-      failureController.add(failure);
+-      await pumpEventQueue();
+-
+-      expect(displayBloc.state.status, equals(DisplayStatus.error));
+-      expect(displayBloc.state.error, equals(DisplayError.setScreenTimeoutFailed));
+-      expect(displayBloc.state.screenTimeout, equals(30));
++      expect(displayBloc.state.isAutoBrightnessAvailable, isFalse);
+     });
+   });
+ }
+diff --git a/test/features/display/data/repositories/display_repository_impl_test.dart b/test/features/display/data/repositories/display_repository_impl_test.dart
+index 92badc5..efae0c6 100644
+--- a/test/features/display/data/repositories/display_repository_impl_test.dart
++++ b/test/features/display/data/repositories/display_repository_impl_test.dart
+@@ -1,263 +1,205 @@
+ import 'dart:async';
++import 'dart:io';
+ 
+ import 'package:flutter_test/flutter_test.dart';
+ import 'package:mechanix_settings/core/exceptions/display_exceptions.dart';
++import 'package:mechanix_settings/features/display/data/models/display_change.dart';
+ import 'package:mechanix_settings/features/display/data/repositories/display_repository_impl.dart';
+-import 'package:mechanix_settings/generated/settingsapp.dart';
+-import 'package:mocktail/mocktail.dart';
++import 'package:mechanix_settings/features/display/data/services/brightness_service.dart';
++import 'package:mechanix_settings/features/display/data/services/power_schema.dart';
+ import 'package:mxconfig_dart/mxconfig.dart';
+-
+-class MockSettingsapp extends Mock implements Settingsapp {}
+-
+-class MockDisplay extends Mock implements Display {}
+-
+-class MockSettings extends Mock implements Settings {}
++import 'package:mxconfig_dart/testing.dart';
++
++/// mxbrightnessd's properties, in memory.
++class FakeBrightnessService implements BrightnessService {
++  double level = 0.5;
++  bool autoMode = true;
++  bool sensor = false;
++  bool fail = false;
++  bool closed = false;
++  final controller = StreamController<DisplayChange>.broadcast();
++
++  void _check() {
++    if (fail) throw Exception('mxbrightnessd is gone');
++  }
++
++  @override
++  Future<double> brightness() async {
++    _check();
++    return level;
++  }
++
++  @override
++  Future<void> setBrightness(double value) async {
++    _check();
++    level = value;
++  }
++
++  @override
++  Future<bool> auto() async {
++    _check();
++    return autoMode;
++  }
++
++  @override
++  Future<void> setAuto(bool enabled) async {
++    _check();
++    autoMode = enabled;
++  }
++
++  @override
++  Future<bool> autoAvailable() async {
++    _check();
++    return sensor;
++  }
++
++  @override
++  Stream<DisplayChange> changes() => controller.stream;
++
++  @override
++  Future<void> close() async => closed = true;
++}
+ 
+ void main() {
+-  late MockSettingsapp mockSettingsapp;
+-  late MockDisplay mockDisplay;
+-  late MockSettings mockSettings;
++  late Directory tempDir;
++  late FakeBrightnessService brightness;
+   late DisplayRepositoryImpl repository;
++  late Settings power;
+ 
+   setUp(() async {
+-    mockSettingsapp = MockSettingsapp();
+-    mockDisplay = MockDisplay();
+-    mockSettings = MockSettings();
+-    when(() => mockSettingsapp.display).thenReturn(mockDisplay);
+-    when(() => mockSettingsapp.settings).thenReturn(mockSettings);
++    tempDir = Directory.systemTemp.createTempSync('display-repo');
++    power = await openIn(userDir: tempDir.path, schemaToml: powerSchema);
++    brightness = FakeBrightnessService();
+     repository = DisplayRepositoryImpl(
+-      openSettings: () async => mockSettingsapp,
++      brightness: brightness,
++      openPower: () async => power,
+     );
++    await repository.init();
++  });
++
++  tearDown(() async {
++    await repository.close();
++    await brightness.controller.close();
++    try {
++      tempDir.deleteSync(recursive: true);
++    } catch (_) {}
+   });
+ 
+-  group('DisplayRepositoryImpl - Initialization', () {
+-    test('init opens settings once', () async {
++  group('Initialization', () {
++    test('opens mxpowerd settings once', () async {
+       var opens = 0;
+-      repository = DisplayRepositoryImpl(
+-        openSettings: () async {
++      final repo = DisplayRepositoryImpl(
++        brightness: brightness,
++        openPower: () async {
+           opens++;
+-          return mockSettingsapp;
++          return power;
+         },
+       );
+-
+-      await repository.init();
+-      await repository.init();
+-
++      await repo.init();
++      await repo.getScreenTimeout();
+       expect(opens, equals(1));
+     });
+ 
+-    test(
+-      'init throws DisplayInitializationException when settings fail to open',
+-      () async {
+-        repository = DisplayRepositoryImpl(
+-          openSettings: () async => throw Exception('open failed'),
+-        );
+-
+-        expect(
+-          () => repository.init(),
+-          throwsA(isA<DisplayInitializationException>()),
+-        );
+-      },
+-    );
+-  });
+-
+-  group('DisplayRepositoryImpl - Brightness', () {
+-    setUp(() async => repository.init());
+-
+-    test('getBrightness scales the setting to 0.0-1.0', () async {
+-      when(() => mockDisplay.brightness).thenReturn(127);
+-
+-      final result = await repository.getBrightness();
+-
+-      expect(result, equals(127 / 254));
+-    });
+-
+-    test('getBrightness throws GetBrightnessException on failure', () async {
+-      when(() => mockDisplay.brightness).thenThrow(Exception('get failed'));
+-
+-      expect(
+-        () => repository.getBrightness(),
+-        throwsA(isA<GetBrightnessException>()),
++    test('a failed open throws DisplayInitializationException', () {
++      final repo = DisplayRepositoryImpl(
++        brightness: brightness,
++        openPower: () async => throw Exception('open failed'),
+       );
++      expect(repo.init, throwsA(isA<DisplayInitializationException>()));
+     });
++  });
+ 
+-    test('setBrightness writes the setting on the 0-254 scale', () async {
+-      await repository.setBrightness(0.8);
+-
+-      verify(() => mockDisplay.setBrightness(203)).called(1);
++  group('Brightness', () {
++    test('reads and writes mxbrightnessd', () async {
++      brightness.level = 0.7;
++      expect(await repository.getBrightness(), equals(0.7));
++      await repository.setBrightness(1.4);
++      expect(brightness.level, equals(1.0));
+     });
+ 
+-    test('setBrightness clamps out-of-range values', () async {
+-      await repository.setBrightness(1.5);
+-
+-      verify(() => mockDisplay.setBrightness(254)).called(1);
++    test('auto mode and light sensor', () async {
++      expect(await repository.getAutoBrightness(), isTrue);
++      await repository.setAutoBrightness(false);
++      expect(brightness.autoMode, isFalse);
++      expect(await repository.getAutoBrightnessAvailable(), isFalse);
+     });
+ 
+-    test('setBrightness throws SetBrightnessException on failure', () async {
+-      when(
+-        () => mockDisplay.setBrightness(any()),
+-      ).thenThrow(Exception('set failed'));
+-
++    test('mxbrightnessd failures map to display exceptions', () async {
++      brightness.fail = true;
++      expect(repository.getBrightness, throwsA(isA<GetBrightnessException>()));
+       expect(
+-        () => repository.setBrightness(0.8),
++        () => repository.setBrightness(0.5),
+         throwsA(isA<SetBrightnessException>()),
+       );
++      expect(
++        repository.getAutoBrightness,
++        throwsA(isA<GetAutoBrightnessException>()),
++      );
++      expect(
++        () => repository.setAutoBrightness(true),
++        throwsA(isA<SetAutoBrightnessException>()),
++      );
++      // Unknown means offer the switch.
++      expect(await repository.getAutoBrightnessAvailable(), isTrue);
+     });
+   });
+ 
+-  group('DisplayRepositoryImpl - AutoBrightness', () {
+-    setUp(() async => repository.init());
+-
+-    test('getAutoBrightness returns value from settings', () async {
+-      when(() => mockDisplay.autoBrightness).thenReturn(false);
+-
+-      final result = await repository.getAutoBrightness();
+-
+-      expect(result, isFalse);
++  group('Screen timeout', () {
++    test("defaults to mxpowerd's 60 seconds", () async {
++      expect(await repository.getScreenTimeout(), equals(60));
+     });
+ 
+-    test(
+-      'getAutoBrightness throws GetAutoBrightnessException on failure',
+-      () async {
+-        when(() => mockDisplay.autoBrightness).thenThrow(Exception('failed'));
+-
+-        expect(
+-          () => repository.getAutoBrightness(),
+-          throwsA(isA<GetAutoBrightnessException>()),
+-        );
+-      },
+-    );
+-
+-    test('setAutoBrightness writes the setting', () async {
+-      await repository.setAutoBrightness(false);
+-
+-      verify(() => mockDisplay.setAutoBrightness(false)).called(1);
++    test('writes screen.timeout and clears keep awake', () async {
++      power.setBool('screen.keep_awake', true);
++      await repository.setScreenTimeout(120);
++      expect(power.getInt('screen.timeout'), equals(120));
++      expect(power.getBool('screen.keep_awake'), isFalse);
++      expect(await repository.getScreenTimeout(), equals(120));
+     });
+ 
+-    test(
+-      'setAutoBrightness throws SetAutoBrightnessException on failure',
+-      () async {
+-        when(
+-          () => mockDisplay.setAutoBrightness(any()),
+-        ).thenThrow(Exception('set failed'));
+-
+-        expect(
+-          () => repository.setAutoBrightness(false),
+-          throwsA(isA<SetAutoBrightnessException>()),
+-        );
+-      },
+-    );
+-  });
+-
+-  group('DisplayRepositoryImpl - ScreenTimeout', () {
+-    setUp(() async => repository.init());
+-
+-    test('getScreenTimeout returns value from settings', () async {
+-      when(() => mockDisplay.screenTimeout).thenReturn(45);
+-
+-      final result = await repository.getScreenTimeout();
+-
+-      expect(result, equals(45));
++    test('never is keep awake, keeping the timeout', () async {
++      await repository.setScreenTimeout(300);
++      await repository.setScreenTimeout(0);
++      expect(power.getBool('screen.keep_awake'), isTrue);
++      expect(power.getInt('screen.timeout'), equals(300));
++      expect(await repository.getScreenTimeout(), equals(0));
+     });
+ 
+-    test(
+-      'getScreenTimeout throws GetScreenTimeoutException on failure',
+-      () async {
+-        when(() => mockDisplay.screenTimeout).thenThrow(Exception('failed'));
+-
+-        expect(
+-          () => repository.getScreenTimeout(),
+-          throwsA(isA<GetScreenTimeoutException>()),
+-        );
+-      },
+-    );
+-
+-    test('setScreenTimeout writes the setting', () async {
+-      await repository.setScreenTimeout(60);
+-
+-      verify(() => mockDisplay.setScreenTimeout(60)).called(1);
++    test("clamps to mxpowerd's range", () async {
++      await repository.setScreenTimeout(5);
++      expect(power.getInt('screen.timeout'), equals(10));
++      await repository.setScreenTimeout(7200);
++      expect(power.getInt('screen.timeout'), equals(1800));
+     });
++  });
+ 
+-    test(
+-      'setScreenTimeout throws SetScreenTimeoutException on failure',
+-      () async {
+-        when(
+-          () => mockDisplay.setScreenTimeout(any()),
+-        ).thenThrow(Exception('set failed'));
+-
+-        expect(
+-          () => repository.setScreenTimeout(60),
+-          throwsA(isA<SetScreenTimeoutException>()),
+-        );
+-      },
+-    );
+-
+-    test('a read racing init waits for the same open', () async {
+-      var opens = 0;
+-      final opened = Completer<Settingsapp>();
+-      repository = DisplayRepositoryImpl(
+-        openSettings: () {
+-          opens++;
+-          return opened.future;
+-        },
+-      );
+-      when(() => mockDisplay.screenTimeout).thenReturn(45);
+-
+-      final init = repository.init();
+-      final read = repository.getScreenTimeout();
+-      opened.complete(mockSettingsapp);
+-
+-      await init;
+-      expect(await read, equals(45));
+-      expect(opens, equals(1));
++  group('Changes', () {
++    test('passes on mxbrightnessd changes', () async {
++      final next = repository.changes().first;
++      await pumpEventQueue();
++      brightness.controller.add(const BrightnessChange(0.3));
++      final change = await next;
++      expect(change, isA<BrightnessChange>());
++      expect((change as BrightnessChange).value, equals(0.3));
+     });
+ 
+-    test('a failed open is retried on the next call', () async {
+-      var opens = 0;
+-      repository = DisplayRepositoryImpl(
+-        openSettings: () async {
+-          if (opens++ == 0) throw Exception('open failed');
+-          return mockSettingsapp;
+-        },
++    test('reports the effective timeout when keep awake changes', () async {
++      final next = repository.changes().firstWhere(
++        (c) => c is ScreenTimeoutChange,
+       );
+-      when(() => mockDisplay.screenTimeout).thenReturn(45);
+-
+-      await expectLater(
+-        repository.getScreenTimeout(),
+-        throwsA(isA<GetScreenTimeoutException>()),
+-      );
+-      expect(await repository.getScreenTimeout(), equals(45));
+-    });
+-  });
+-
+-  group('DisplayRepositoryImpl - WatchWriteFailed', () {
+-    test('watchWriteFailed forwards the stream from settings', () async {
+-      final controller = StreamController<WriteFailure>();
+-      when(() => mockSettings.watchWriteFailed())
+-          .thenAnswer((_) => controller.stream);
+-
+-      final stream = repository.watchWriteFailed();
+-      final done = expectLater(stream, emitsDone);
+-
+-      await controller.close();
+-      await done;
++      await pumpEventQueue();
++      power.setBool('screen.keep_awake', true);
++      final change = await next.timeout(const Duration(seconds: 5));
++      expect((change as ScreenTimeoutChange).value, equals(0));
+     });
+   });
+ 
+-  group('DisplayRepositoryImpl - Close', () {
+-    test('close disposes settings', () async {
+-      await repository.init();
+-
+-      await repository.close();
+-
+-      verify(() => mockSettings.dispose()).called(1);
+-    });
+-
+-    test('close throws DisplayCloseException on failure', () async {
+-      when(() => mockSettings.dispose()).thenThrow(Exception('close failed'));
+-      await repository.init();
+-
+-      expect(() => repository.close(), throwsA(isA<DisplayCloseException>()));
+-    });
++  test('close releases mxbrightnessd', () async {
++    final repo = DisplayRepositoryImpl(
++      brightness: brightness,
++      openPower: () async => power,
++    );
++    await repo.close();
++    expect(brightness.closed, isTrue);
+   });
+ }
+diff --git a/test/features/display/presentation/screens/display_screen_test.dart b/test/features/display/presentation/screens/display_screen_test.dart
+index 0a3608c..3758e40 100644
+--- a/test/features/display/presentation/screens/display_screen_test.dart
++++ b/test/features/display/presentation/screens/display_screen_test.dart
+@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
+ import 'package:flutter_test/flutter_test.dart';
+ import 'package:mechanix_settings/core/constants/icons.dart';
+ import 'package:mechanix_settings/features/display/blocs/display_bloc.dart';
++import 'package:mechanix_settings/features/display/blocs/display_event.dart';
+ import 'package:mechanix_settings/features/display/data/repositories/display_repository.dart';
+ import 'package:mechanix_settings/features/display/presentation/screens/display_screen.dart';
+ import 'package:mechanix_settings/features/display/presentation/screens/screen_off_time_screen.dart';
+@@ -30,6 +31,9 @@ void main() {
+       () => mockRepository.getAutoBrightness(),
+     ).thenAnswer((_) async => true);
+     when(() => mockRepository.getScreenTimeout()).thenAnswer((_) async => 30);
++    when(
++      () => mockRepository.getAutoBrightnessAvailable(),
++    ).thenAnswer((_) async => true);
+     when(() => mockRepository.setBrightness(any())).thenAnswer((_) async {});
+     displayBloc = DisplayBloc(mockRepository);
+   });
+@@ -38,12 +42,12 @@ void main() {
+     await displayBloc.close();
+   });
+ 
+-  Widget buildTestWidget() {
++  Widget buildTestWidget([DisplayBloc? bloc]) {
+     return MaterialApp(
+       localizationsDelegates: AppLocalizations.localizationsDelegates,
+       supportedLocales: AppLocalizations.supportedLocales,
+       home: BlocProvider<DisplayBloc>.value(
+-        value: displayBloc,
++        value: bloc ?? displayBloc,
+         child: const DisplayScreen(),
+       ),
+     );
+@@ -63,7 +67,7 @@ void main() {
+   });
+ 
+   testWidgets(
+-    'verify tap on timeout value text ("30 seconds") navigates on first tap',
++    'verify tap on timeout value text ("1 minute") navigates on first tap',
+     (tester) async {
+       await tester.pumpWidget(buildTestWidget());
+       await tester.pumpAndSettle();
+@@ -71,7 +75,7 @@ void main() {
+       final BuildContext context = tester.element(find.byType(DisplayScreen));
+       final l10n = AppLocalizations.of(context)!;
+ 
+-      await tester.tap(find.text(l10n.screenOffThirtySeconds));
++      await tester.tap(find.text(l10n.screenOffOneMinute));
+       await tester.pumpAndSettle();
+ 
+       expect(find.byType(ScreenOffTimeScreen), findsOneWidget);
+@@ -98,17 +102,16 @@ void main() {
+     expect(find.byType(ScreenOffTimeScreen), findsOneWidget);
+   });
+ 
+-  testWidgets(
+-    'brightness slider displays initial value and percentage',
+-    (tester) async {
+-      await tester.pumpWidget(buildTestWidget());
+-      await tester.pumpAndSettle();
++  testWidgets('brightness slider displays initial value and percentage', (
++    tester,
++  ) async {
++    await tester.pumpWidget(buildTestWidget());
++    await tester.pumpAndSettle();
+ 
+-      expect(find.text('50 %'), findsOneWidget);
+-      final slider = tester.widget<MechanixSlider>(find.byType(MechanixSlider));
+-      expect(slider.value, equals(0.5));
+-    },
+-  );
++    expect(find.text('50 %'), findsOneWidget);
++    final slider = tester.widget<MechanixSlider>(find.byType(MechanixSlider));
++    expect(slider.value, equals(0.5));
++  });
+ 
+   testWidgets(
+     'brightness slider throttles onChanged updates and persists on onChangeEnd',
+@@ -144,4 +147,38 @@ void main() {
+       verifyNever(() => mockRepository.setBrightness(0.95));
+     },
+   );
++
++  testWidgets('hides automatic brightness without a light sensor', (
++    tester,
++  ) async {
++    when(
++      () => mockRepository.getAutoBrightnessAvailable(),
++    ).thenAnswer((_) async => false);
++    // Created in the test zone, so its events run on the clock pumpAndSettle drives.
++    final bloc = DisplayBloc(mockRepository)..add(const LoadDisplaySettings());
++    addTearDown(bloc.close);
++    await tester.pumpWidget(buildTestWidget(bloc));
++    await tester.pumpAndSettle();
++
++    final context = tester.element(find.byType(DisplayScreen));
++    expect(
++      find.text(AppLocalizations.of(context)!.autoBrightness),
++      findsNothing,
++    );
++  });
++
++  testWidgets('shows a timeout set elsewhere', (tester) async {
++    when(() => mockRepository.getScreenTimeout()).thenAnswer((_) async => 600);
++    // Created in the test zone, so its events run on the clock pumpAndSettle drives.
++    final bloc = DisplayBloc(mockRepository)..add(const LoadDisplaySettings());
++    addTearDown(bloc.close);
++    await tester.pumpWidget(buildTestWidget(bloc));
++    await tester.pumpAndSettle();
++
++    final context = tester.element(find.byType(DisplayScreen));
++    expect(
++      find.text(AppLocalizations.of(context)!.screenOffMinutes(10)),
++      findsOneWidget,
++    );
++  });
+ }
+diff --git a/test/features/display/presentation/screens/screen_off_time_screen_test.dart b/test/features/display/presentation/screens/screen_off_time_screen_test.dart
+index 911a0f6..096e8d6 100644
+--- a/test/features/display/presentation/screens/screen_off_time_screen_test.dart
++++ b/test/features/display/presentation/screens/screen_off_time_screen_test.dart
+@@ -25,7 +25,7 @@ void main() {
+   // The bloc is created inside the test zone so its emits run on the
+   // FakeAsync clock that pumpAndSettle drives.
+   Future<void> pumpScreen(WidgetTester tester) async {
+-    // Initial state has screenTimeout = 30.
++    // Initial state has screenTimeout = 60, mxpowerd's default.
+     displayBloc = DisplayBloc(mockRepository);
+     addTearDown(displayBloc.close);
+ 
+@@ -69,17 +69,17 @@ void main() {
+     expect(dys, orderedEquals([...dys]..sort()));
+ 
+     expect(find.byType(MechanixRadio<int>), findsNWidgets(6));
+-    expect(selectedValue(tester), 30);
++    expect(selectedValue(tester), 60);
+   });
+ 
+   testWidgets('tapping a row selects that timeout', (tester) async {
+     await pumpScreen(tester);
+ 
+-    await tester.tap(find.text(l10n.screenOffOneMinute));
++    await tester.tap(find.text(l10n.screenOffThirtySeconds));
+     await tester.pumpAndSettle();
+ 
+-    verify(() => mockRepository.setScreenTimeout(60)).called(1);
+-    expect(selectedValue(tester), 60);
++    verify(() => mockRepository.setScreenTimeout(30)).called(1);
++    expect(selectedValue(tester), 30);
+   });
+ 
+   testWidgets('tapping the radio selects that timeout', (tester) async {
+@@ -100,7 +100,7 @@ void main() {
+     displayBloc.add(const SetBrightness(0.8));
+     await tester.pumpAndSettle();
+ 
+-    expect(selectedValue(tester), 30);
++    expect(selectedValue(tester), 60);
+     expect(find.byType(MechanixAppBar), findsOneWidget);
+     expect(find.byType(MechanixRadio<int>), findsNWidgets(6));
+   });

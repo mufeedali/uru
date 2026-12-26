@@ -40,7 +40,9 @@ done
 flutter-elinux --version
 flutter-elinux pub get --enforce-lockfile
 # The patched features' own tests (upstream's suite is not ours to gate on).
-flutter-elinux test --no-pub test/features/lighting
+# Display's repository test opens libmxconfig, which this image lacks; the rest needs none.
+flutter-elinux test --no-pub test/features/lighting test/features/display/blocs \
+    test/features/display/presentation test/core/utils/helper_test.dart
 flutter-elinux build elinux --release
 
 bundle=
