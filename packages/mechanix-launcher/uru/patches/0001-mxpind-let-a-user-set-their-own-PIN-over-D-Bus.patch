@@ -1,0 +1,798 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mufeed Ali <me@mufeed.dev>
+Date: Sat, 26 Dec 2026 15:35:22 +0530
+Subject: [PATCH] mxpind: let a user set their own PIN over D-Bus
+
+mxpin lets only root set or unset a PIN, and keeps no policy of its own. mxpind is that root caller:
+org.mechanix.Pin1 on the system bus, D-Bus activated and gone after 30 s idle.
+
+- The account is the caller's uid from the bus, never a name it sends.
+- Set and Unset need polkit's org.mechanix.mxpin.manage-own (auth_self in the active session), so
+  someone who only saw a PIN typed can't change or remove it.
+- Set reads the PIN from a pipe, so it never travels in a message; a malformed one is refused before
+  anyone is asked for a password.
+- Status is the caller's mxpin status; Changed follows Set and Unset.
+---
+ Cargo.lock                                    |  12 +
+ Cargo.toml                                    |   3 +-
+ crates/mxpind/Cargo.toml                      |  16 +
+ .../system-services/org.mechanix.Pin1.service |   5 +
+ .../dbus-1/system.d/org.mechanix.Pin1.conf    |  12 +
+ .../actions/org.mechanix.mxpin.policy         |  15 +
+ .../mxpind/resources/systemd/mxpind.service   |  29 ++
+ crates/mxpind/src/lib.rs                      | 304 ++++++++++++++++++
+ crates/mxpind/src/main.rs                     |  72 +++++
+ crates/mxpind/src/tests.rs                    | 184 +++++++++++
+ packaging/nfpm/nfpm.yaml                      |  26 ++
+ 11 files changed, 677 insertions(+), 1 deletion(-)
+ create mode 100644 crates/mxpind/Cargo.toml
+ create mode 100644 crates/mxpind/resources/dbus-1/system-services/org.mechanix.Pin1.service
+ create mode 100644 crates/mxpind/resources/dbus-1/system.d/org.mechanix.Pin1.conf
+ create mode 100644 crates/mxpind/resources/polkit-1/actions/org.mechanix.mxpin.policy
+ create mode 100644 crates/mxpind/resources/systemd/mxpind.service
+ create mode 100644 crates/mxpind/src/lib.rs
+ create mode 100644 crates/mxpind/src/main.rs
+ create mode 100644 crates/mxpind/src/tests.rs
+
+diff --git a/Cargo.lock b/Cargo.lock
+index 7408ebd..4e5715a 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1460,6 +1460,18 @@ dependencies = [
+  "zeroize",
+ ]
+ 
++[[package]]
++name = "mxpind"
++version = "0.1.0"
++dependencies = [
++ "app",
++ "dbus",
++ "mxpin",
++ "nix",
++ "ring",
++ "zeroize",
++]
++
+ [[package]]
+ name = "nav"
+ version = "0.1.0"
+diff --git a/Cargo.toml b/Cargo.toml
+index b5b2f42..68e1f29 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -60,10 +60,11 @@ members = [
+     "crates/mxpin",
+     "crates/mxpin-tool",
+     "crates/pam-mxpin",
++    "crates/mxpind",
+     "crates/greeter",
+ ]
+ # What a plain `cargo build` builds: everything the package installs.
+-default-members = [".", "crates/mxpin-tool", "crates/pam-mxpin", "crates/greeter"]
++default-members = [".", "crates/mxpin-tool", "crates/pam-mxpin", "crates/mxpind", "crates/greeter"]
+ resolver = "3"
+ 
+ [workspace.dependencies]
+diff --git a/crates/mxpind/Cargo.toml b/crates/mxpind/Cargo.toml
+new file mode 100644
+index 0000000..07ecf5a
+--- /dev/null
++++ b/crates/mxpind/Cargo.toml
+@@ -0,0 +1,16 @@
++[package]
++name = "mxpind"
++version = "0.1.0"
++edition = "2024"
++description = "org.mechanix.Pin1: lets a user set or remove their own lock screen PIN, through the mxpin tool"
++
++[dependencies]
++mxpin.workspace = true
++app = { git = "https://github.com/mecha-org/mecha-wayland", branch = "dev" }
++ring = { git = "https://github.com/mecha-org/mecha-wayland", branch = "dev" }
++dbus = { git = "https://github.com/mecha-org/mecha-wayland", branch = "dev" }
++nix = { version = "0.32", default-features = false, features = ["user"] }
++zeroize = "1.8"
++
++[dev-dependencies]
++dbus = { git = "https://github.com/mecha-org/mecha-wayland", branch = "dev", features = ["fake"] }
+diff --git a/crates/mxpind/resources/dbus-1/system-services/org.mechanix.Pin1.service b/crates/mxpind/resources/dbus-1/system-services/org.mechanix.Pin1.service
+new file mode 100644
+index 0000000..31b892d
+--- /dev/null
++++ b/crates/mxpind/resources/dbus-1/system-services/org.mechanix.Pin1.service
+@@ -0,0 +1,5 @@
++[D-BUS Service]
++Name=org.mechanix.Pin1
++Exec=/bin/false
++User=root
++SystemdService=mxpind.service
+diff --git a/crates/mxpind/resources/dbus-1/system.d/org.mechanix.Pin1.conf b/crates/mxpind/resources/dbus-1/system.d/org.mechanix.Pin1.conf
+new file mode 100644
+index 0000000..30865d8
+--- /dev/null
++++ b/crates/mxpind/resources/dbus-1/system.d/org.mechanix.Pin1.conf
+@@ -0,0 +1,12 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN"
++ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
++<busconfig>
++  <policy user="root">
++    <allow own="org.mechanix.Pin1"/>
++  </policy>
++  <!-- Anyone may ask about their own PIN; mxpind checks Set and Unset against polkit. -->
++  <policy context="default">
++    <allow send_destination="org.mechanix.Pin1"/>
++  </policy>
++</busconfig>
+diff --git a/crates/mxpind/resources/polkit-1/actions/org.mechanix.mxpin.policy b/crates/mxpind/resources/polkit-1/actions/org.mechanix.mxpin.policy
+new file mode 100644
+index 0000000..111f2f0
+--- /dev/null
++++ b/crates/mxpind/resources/polkit-1/actions/org.mechanix.mxpin.policy
+@@ -0,0 +1,15 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
++ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
++<policyconfig>
++  <vendor>Mechanix</vendor>
++  <action id="org.mechanix.mxpin.manage-own">
++    <description>Set or remove your lock screen PIN</description>
++    <message>Enter your password to change your lock screen PIN</message>
++    <defaults>
++      <allow_any>no</allow_any>
++      <allow_inactive>no</allow_inactive>
++      <allow_active>auth_self</allow_active>
++    </defaults>
++  </action>
++</policyconfig>
+diff --git a/crates/mxpind/resources/systemd/mxpind.service b/crates/mxpind/resources/systemd/mxpind.service
+new file mode 100644
+index 0000000..92e0d36
+--- /dev/null
++++ b/crates/mxpind/resources/systemd/mxpind.service
+@@ -0,0 +1,29 @@
++[Unit]
++Description=Lock screen PIN service (org.mechanix.Pin1)
++
++[Service]
++Type=dbus
++BusName=org.mechanix.Pin1
++ExecStart=/usr/libexec/mechanix/mxpind
++# Root only to be the root caller mxpin's set and unset demand. No
++# NoNewPrivileges: mxpin is setuid to its own user, and its state directory
++# stays writable for it.
++CapabilityBoundingSet=
++ProtectSystem=strict
++ReadWritePaths=/var/lib/mechanix/mxpin
++ProtectHome=yes
++PrivateTmp=yes
++PrivateDevices=yes
++PrivateNetwork=yes
++ProtectClock=yes
++ProtectHostname=yes
++ProtectKernelLogs=yes
++ProtectKernelModules=yes
++ProtectKernelTunables=yes
++ProtectControlGroups=yes
++RestrictAddressFamilies=AF_UNIX
++RestrictNamespaces=yes
++RestrictRealtime=yes
++LockPersonality=yes
++MemoryDenyWriteExecute=yes
++SystemCallArchitectures=native
+diff --git a/crates/mxpind/src/lib.rs b/crates/mxpind/src/lib.rs
+new file mode 100644
+index 0000000..548ecd5
+--- /dev/null
++++ b/crates/mxpind/src/lib.rs
+@@ -0,0 +1,304 @@
++//! `org.mechanix.Pin1`: a user sets, changes or removes their own lock
++//! screen PIN.
++//!
++//! Only root may `set` or `unset` with the mxpin tool, which is right: the
++//! tool keeps no policy of its own. This service is that root caller, on
++//! the system bus, D-Bus activated and gone once idle:
++//!
++//! - The account is always the caller's, from the bus (its uid), never a
++//!   name it sends.
++//! - `Set` and `Unset` need the polkit action [`ACTION`], `auth_self` for
++//!   the active session: the user's password, through the session's agent,
++//!   so someone who only watched a PIN typed can't change or remove it.
++//! - The new PIN comes through a file descriptor (a pipe), so it never
++//!   travels in a message or shows in `dbus-monitor`.
++//! - `Status` is the caller's `mxpin status`, unauthorized; `Changed`
++//!   follows every `Set` and `Unset`.
++
++use std::collections::HashMap;
++use std::fs::File;
++use std::io::Read;
++use std::time::Duration;
++
++use app::prelude::*;
++use dbus::prelude::*;
++use ring::prelude::*;
++use zeroize::Zeroizing;
++
++pub use mxpin::Status;
++
++pub const BUS_NAME: &str = "org.mechanix.Pin1";
++pub const PATH: &str = "/org/mechanix/Pin1";
++pub const IFACE: &str = "org.mechanix.Pin1";
++pub const ACTION: &str = "org.mechanix.mxpin.manage-own";
++
++/// How long the service stays after its last call.
++pub const IDLE: Duration = Duration::from_secs(30);
++/// How long polkit may take: the user is typing a password.
++const AUTH_TIMEOUT: Duration = Duration::from_secs(300);
++
++const DAEMON: &str = "org.freedesktop.DBus";
++const DAEMON_PATH: &str = "/org/freedesktop/DBus";
++const POLKIT: &str = "org.freedesktop.PolicyKit1";
++const AUTHORITY_PATH: &str = "/org/freedesktop/PolicyKit1/Authority";
++const AUTHORITY: &str = "org.freedesktop.PolicyKit1.Authority";
++/// polkit's `AllowUserInteraction`.
++const ALLOW_USER_INTERACTION: u32 = 1;
++
++const ACCESS_DENIED: &str = "org.freedesktop.DBus.Error.AccessDenied";
++const INVALID_ARGS: &str = "org.freedesktop.DBus.Error.InvalidArgs";
++const FAILED: &str = "org.freedesktop.DBus.Error.Failed";
++
++/// What does the work: the mxpin tool, or a stand-in in tests.
++pub trait Pins: 'static {
++    fn status(&mut self, user: &str) -> Result<Status, String>;
++    fn set(&mut self, user: &str, pin: &[u8]) -> Result<(), String>;
++    fn unset(&mut self, user: &str) -> Result<(), String>;
++    /// The account name for `uid`.
++    fn user(&mut self, uid: u32) -> Option<String>;
++}
++
++/// The longest read from the caller's pipe: a PIN is at most 6 digits.
++const MAX_READ: u64 = 64;
++
++/// Reads the new PIN from the caller's pipe; `None` unless it is 4 or 6
++/// digits (a final newline aside).
++pub fn read_pin(source: impl Read) -> Option<Zeroizing<Vec<u8>>> {
++    let mut pin = Zeroizing::new(Vec::new());
++    source.take(MAX_READ + 1).read_to_end(&mut pin).ok()?;
++    if pin.last() == Some(&b'\n') {
++        pin.pop();
++    }
++    let ok = mxpin::LENGTHS.contains(&pin.len()) && pin.iter().all(u8::is_ascii_digit);
++    ok.then_some(pin)
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++enum Op {
++    Status,
++    Set,
++    Unset,
++}
++
++/// A call on its way: first the caller's uid, then (for a change) polkit.
++struct Pending {
++    call: IncomingCall,
++    op: Op,
++    pin: Option<Zeroizing<Vec<u8>>>,
++    user: Option<String>,
++}
++
++struct Service {
++    bus: BusId,
++    export: Option<ExportId>,
++    pins: Box<dyn Pins>,
++    /// Keyed by the call this service sent for it.
++    pending: HashMap<CallId, Pending>,
++    idle: Option<Token>,
++}
++impl Resource for Service {}
++
++/// Serve [`BUS_NAME`] on `bus`. Installs after `RingModule` and a
++/// `DBusModule` with that bus.
++pub fn install(app: &mut App, bus: BusId, pins: impl Pins) {
++    let export = {
++        let mut dbus = app.resource_mut::<DBus>();
++        dbus.bus(bus).and_then(|mut b| {
++            let spec = InterfaceSpec::new(IFACE)
++                .method("Status", "", "yut")
++                .method("Set", "h", "")
++                .method("Unset", "", "")
++                .signal("Changed", "");
++            let export = b.export(PATH, spec).ok();
++            b.request_name(BUS_NAME, NameFlags::DO_NOT_QUEUE);
++            export
++        })
++    };
++    if export.is_none() {
++        eprintln!("mxpind: could not serve {IFACE} at {PATH}");
++    }
++    app.insert_resource(Service {
++        bus,
++        export,
++        pins: Box::new(pins),
++        pending: HashMap::new(),
++        idle: None,
++    });
++    app.system(on_call).system(on_reply).system(on_io);
++    arm_idle(app);
++}
++
++fn on_call(app: &mut App, e: &MethodCallReceived) {
++    if Some(e.export) != app.resource::<Service>().export {
++        return;
++    }
++    let op = match e.call.member().as_str() {
++        "Status" => Op::Status,
++        "Set" => Op::Set,
++        "Unset" => Op::Unset,
++        _ => return,
++    };
++    // The PIN is checked before anything else, so a bad one asks no one
++    // for a password.
++    let pin = if op == Op::Set {
++        let pin = e
++            .call
++            .args::<(UnixFd,)>()
++            .ok()
++            .and_then(|(fd,)| fd.try_clone_owned().ok())
++            .and_then(|fd| read_pin(File::from(fd)));
++        if pin.is_none() {
++            let mut dbus = app.resource_mut::<DBus>();
++            dbus.reply_error(&e.call, INVALID_ARGS, "a PIN is 4 or 6 digits");
++            return;
++        }
++        pin
++    } else {
++        None
++    };
++    let Some(sender) = e.call.sender().cloned() else {
++        let mut dbus = app.resource_mut::<DBus>();
++        dbus.reply_error(&e.call, ACCESS_DENIED, "no sender");
++        return;
++    };
++    let pending = Pending {
++        call: e.call.clone(),
++        op,
++        pin,
++        user: None,
++    };
++    send(
++        app,
++        MethodCall::new(DAEMON, DAEMON_PATH, DAEMON, "GetConnectionUnixUser")
++            .body(&(sender.as_str(),)),
++        pending,
++    );
++}
++
++fn send(app: &mut App, call: MethodCall, pending: Pending) {
++    let bus = app.resource::<Service>().bus;
++    let id = app
++        .resource_mut::<DBus>()
++        .bus(bus)
++        .map(|mut b| b.send(call));
++    match id {
++        Some(id) => {
++            app.resource_mut::<Service>().pending.insert(id, pending);
++        }
++        None => finish(app, &pending.call, Err((FAILED, "the bus is gone".into()))),
++    }
++}
++
++fn on_reply(app: &mut App, e: &MethodReply) {
++    let Some(mut pending) = app.resource_mut::<Service>().pending.remove(&e.call) else {
++        return;
++    };
++    let msg = match &e.result {
++        Ok(msg) => msg,
++        Err(error) => {
++            let text = format!("{error:?}");
++            return finish(app, &pending.call, Err((FAILED, text)));
++        }
++    };
++    if pending.user.is_none() {
++        // GetConnectionUnixUser's answer.
++        let uid = msg.body::<(u32,)>().ok().map(|(uid,)| uid);
++        let user = uid.and_then(|uid| app.resource_mut::<Service>().pins.user(uid));
++        let Some(user) = user else {
++            return finish(app, &pending.call, Err((FAILED, "unknown user".into())));
++        };
++        if pending.op == Op::Status {
++            let status = app.resource_mut::<Service>().pins.status(&user);
++            let body = status.map(|s| {
++                let wait_ms = u64::try_from(s.wait.as_millis()).unwrap_or(u64::MAX);
++                (s.digits, s.attempts_left, wait_ms)
++            });
++            return match body {
++                Ok(body) => {
++                    app.resource_mut::<DBus>().reply(&pending.call, &body);
++                    arm_idle(app);
++                }
++                Err(text) => finish(app, &pending.call, Err((FAILED, text))),
++            };
++        }
++        pending.user = Some(user);
++        let sender = pending.call.sender().map(|s| s.as_str().to_string());
++        let subject = (
++            "system-bus-name",
++            HashMap::from([("name", Value::Str(sender.unwrap_or_default()))]),
++        );
++        let details: HashMap<&str, &str> = HashMap::new();
++        let check = MethodCall::new(POLKIT, AUTHORITY_PATH, AUTHORITY, "CheckAuthorization")
++            .body(&(subject, ACTION, details, ALLOW_USER_INTERACTION, ""))
++            .timeout(AUTH_TIMEOUT);
++        return send(app, check, pending);
++    }
++    // CheckAuthorization's answer: (is_authorized, is_challenge, details).
++    let authorized = matches!(
++        msg.body::<((bool, bool, HashMap<String, String>),)>(),
++        Ok(((true, _, _),))
++    );
++    if !authorized {
++        let text = format!("{ACTION} not granted");
++        return finish(app, &pending.call, Err((ACCESS_DENIED, text)));
++    }
++    let user = pending.user.take().unwrap_or_default();
++    let result = {
++        let mut svc = app.resource_mut::<Service>();
++        match (pending.op, pending.pin.as_deref()) {
++            (Op::Set, Some(pin)) => svc.pins.set(&user, pin),
++            _ => svc.pins.unset(&user),
++        }
++    };
++    if result.is_ok() {
++        let bus = app.resource::<Service>().bus;
++        if let Some(mut b) = app.resource_mut::<DBus>().bus(bus) {
++            b.emit_signal(PATH, IFACE, "Changed", &());
++        }
++    }
++    finish(app, &pending.call, result.map_err(|text| (FAILED, text)));
++}
++
++/// Answer `call`, then count the idle time from now.
++fn finish(app: &mut App, call: &IncomingCall, result: Result<(), (&'static str, String)>) {
++    {
++        let mut dbus = app.resource_mut::<DBus>();
++        match result {
++            Ok(()) => dbus.reply(call, &()),
++            Err((name, text)) => dbus.reply_error(call, name, &text),
++        }
++    }
++    arm_idle(app);
++}
++
++fn arm_idle(app: &mut App) {
++    let old = app.resource_mut::<Service>().idle.take();
++    let token = {
++        let mut ring = app.resource_mut::<Ring>();
++        if let Some(old) = old {
++            ring.abandon(old);
++        }
++        ring.timeout(IDLE)
++    };
++    app.resource_mut::<Service>().idle = Some(token);
++}
++
++/// The idle timeout came: stop, unless a call is on its way.
++fn on_io(app: &mut App, e: &IoEvent) {
++    let (ours, busy) = {
++        let svc = app.resource::<Service>();
++        (svc.idle == Some(e.token), !svc.pending.is_empty())
++    };
++    if !ours {
++        return;
++    }
++    let _ = app.resource_mut::<Ring>().finish(e.token);
++    if busy {
++        arm_idle(app);
++    } else {
++        app.signal(Stop::Success);
++    }
++}
++
++#[cfg(test)]
++mod tests;
+diff --git a/crates/mxpind/src/main.rs b/crates/mxpind/src/main.rs
+new file mode 100644
+index 0000000..dd19acf
+--- /dev/null
++++ b/crates/mxpind/src/main.rs
+@@ -0,0 +1,72 @@
++//! mxpind: serves `org.mechanix.Pin1` on the system bus (see the library).
++
++use std::io::Write;
++use std::process::{Command, ExitCode, Stdio};
++
++use app::prelude::*;
++use dbus::prelude::*;
++use mxpind::{Pins, Status};
++use nix::unistd::{Uid, User};
++use ring::prelude::*;
++
++/// The mxpin tool, run as root for one account.
++struct Tool;
++
++impl Tool {
++    fn run(&self, command: &str, user: &str, stdin: Option<&[u8]>) -> Result<String, String> {
++        let mut child = Command::new(mxpin::TOOL)
++            .args([command, user])
++            .env_clear()
++            .stdin(if stdin.is_some() {
++                Stdio::piped()
++            } else {
++                Stdio::null()
++            })
++            .stdout(Stdio::piped())
++            .stderr(Stdio::piped())
++            .spawn()
++            .map_err(|e| format!("running mxpin: {e}"))?;
++        if let (Some(input), Some(mut pipe)) = (stdin, child.stdin.take()) {
++            pipe.write_all(input)
++                .map_err(|e| format!("writing to mxpin: {e}"))?;
++        }
++        let out = child
++            .wait_with_output()
++            .map_err(|e| format!("waiting for mxpin: {e}"))?;
++        if out.status.success() {
++            return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
++        }
++        let said = String::from_utf8_lossy(&out.stderr);
++        Err(said.trim().trim_start_matches("mxpin: ").to_string())
++    }
++}
++
++impl Pins for Tool {
++    fn status(&mut self, user: &str) -> Result<Status, String> {
++        let line = self.run("status", user, None)?;
++        Status::parse(&line).ok_or_else(|| format!("mxpin: unexpected status {line:?}"))
++    }
++
++    fn set(&mut self, user: &str, pin: &[u8]) -> Result<(), String> {
++        self.run("set", user, Some(pin)).map(drop)
++    }
++
++    fn unset(&mut self, user: &str) -> Result<(), String> {
++        self.run("unset", user, None).map(drop)
++    }
++
++    fn user(&mut self, uid: u32) -> Option<String> {
++        User::from_uid(Uid::from_raw(uid))
++            .ok()
++            .flatten()
++            .map(|u| u.name)
++    }
++}
++
++fn main() -> ExitCode {
++    let mut app = App::new();
++    app.add_module(RingModule::default())
++        .add_module(DBusModule::new().system());
++    mxpind::install(&mut app, BusId::System, Tool);
++    app.run()
++}
+diff --git a/crates/mxpind/src/tests.rs b/crates/mxpind/src/tests.rs
+new file mode 100644
+index 0000000..05bf7bd
+--- /dev/null
++++ b/crates/mxpind/src/tests.rs
+@@ -0,0 +1,184 @@
++use std::io::Write;
++use std::os::fd::OwnedFd;
++
++use dbus::fake::FakeBus;
++
++use super::*;
++
++/// Records what it was asked; answers Status with `digits`.
++struct FakePins(std::rc::Rc<std::cell::RefCell<Vec<String>>>, u8);
++
++impl Pins for FakePins {
++    fn status(&mut self, user: &str) -> Result<Status, String> {
++        self.0.borrow_mut().push(format!("status {user}"));
++        Ok(Status {
++            digits: self.1,
++            attempts_left: 3,
++            wait: Duration::ZERO,
++        })
++    }
++    fn set(&mut self, user: &str, pin: &[u8]) -> Result<(), String> {
++        let pin = String::from_utf8_lossy(pin);
++        self.0.borrow_mut().push(format!("set {user} {pin}"));
++        Ok(())
++    }
++    fn unset(&mut self, user: &str) -> Result<(), String> {
++        self.0.borrow_mut().push(format!("unset {user}"));
++        Ok(())
++    }
++    fn user(&mut self, uid: u32) -> Option<String> {
++        (uid == 1000).then(|| "armada".to_string())
++    }
++}
++
++type Calls = std::rc::Rc<std::cell::RefCell<Vec<String>>>;
++
++fn service(digits: u8) -> (FakeBus, Calls) {
++    let mut bus = FakeBus::new();
++    let calls = Calls::default();
++    install(
++        &mut bus.app,
++        BusId::Session,
++        FakePins(calls.clone(), digits),
++    );
++    bus.turn();
++    bus.received();
++    // The test answers the daemon's GetConnectionUnixUser itself.
++    bus.auto_daemon = false;
++    (bus, calls)
++}
++
++fn call(bus: &mut FakeBus, member: &'static str) -> u32 {
++    let msg = Message::method_call(PATH, member)
++        .with_interface(IFACE)
++        .with_destination(BUS_NAME)
++        .with_sender(":1.50");
++    let serial = bus.send(msg);
++    bus.turn();
++    serial
++}
++
++fn call_set(bus: &mut FakeBus, pin: &[u8]) -> u32 {
++    let (r, w) = std::os::unix::net::UnixStream::pair().unwrap();
++    let mut w = w;
++    w.write_all(pin).unwrap();
++    drop(w);
++    let fd: OwnedFd = r.into();
++    let msg = Message::method_call(PATH, "Set")
++        .with_interface(IFACE)
++        .with_destination(BUS_NAME)
++        .with_sender(":1.50")
++        .with_body(&(UnixFd::new(fd),));
++    let serial = bus.send_with_fds(msg);
++    bus.turn();
++    serial
++}
++
++/// Answer the uid lookup with `uid`.
++fn answer_uid(bus: &mut FakeBus, uid: u32) {
++    let q = bus.expect_call("GetConnectionUnixUser");
++    assert_eq!(q.body::<(String,)>().unwrap().0, ":1.50");
++    bus.reply(&q, &(uid,));
++    bus.turn();
++}
++
++fn answer_polkit(bus: &mut FakeBus, granted: bool) {
++    let q = bus.expect_call("CheckAuthorization");
++    let (_, action, _, flags, _) = q
++        .body::<(
++            (String, HashMap<String, Value>),
++            String,
++            HashMap<String, String>,
++            u32,
++            String,
++        )>()
++        .unwrap();
++    assert_eq!((action.as_str(), flags), (ACTION, ALLOW_USER_INTERACTION));
++    bus.reply(&q, &((granted, false, HashMap::<String, String>::new()),));
++    bus.turn();
++}
++
++fn reply_to(bus: &mut FakeBus, serial: u32) -> Message {
++    bus.received()
++        .into_iter()
++        .find(|m| m.reply_serial() == Some(serial))
++        .expect("a reply")
++}
++
++#[test]
++fn status_is_the_callers_own() {
++    let (mut bus, calls) = service(4);
++    let serial = call(&mut bus, "Status");
++    answer_uid(&mut bus, 1000);
++    let reply = reply_to(&mut bus, serial);
++    assert_eq!(reply.error_name(), None, "{:?}", reply.body::<(String,)>());
++    assert_eq!(reply.body::<(u8, u32, u64)>().unwrap(), (4, 3, 0));
++    assert_eq!(*calls.borrow(), ["status armada"]);
++}
++
++#[test]
++fn set_asks_polkit_then_sets_and_signals() {
++    let (mut bus, calls) = service(0);
++    let serial = call_set(&mut bus, b"123456\n");
++    answer_uid(&mut bus, 1000);
++    answer_polkit(&mut bus, true);
++    let out = bus.received();
++    assert!(
++        out.iter()
++            .any(|m| m.reply_serial() == Some(serial) && m.error_name().is_none())
++    );
++    assert!(
++        out.iter()
++            .any(|m| m.member().is_some_and(|n| n.as_str() == "Changed"))
++    );
++    assert_eq!(*calls.borrow(), ["set armada 123456"]);
++}
++
++#[test]
++fn a_bad_pin_is_refused_before_anyone_is_asked() {
++    let (mut bus, calls) = service(0);
++    let serial = call_set(&mut bus, b"12345");
++    let reply = reply_to(&mut bus, serial);
++    assert_eq!(reply.error_name().unwrap().as_str(), INVALID_ARGS);
++    assert!(calls.borrow().is_empty());
++}
++
++#[test]
++fn refused_by_polkit_changes_nothing() {
++    let (mut bus, calls) = service(4);
++    let serial = call(&mut bus, "Unset");
++    answer_uid(&mut bus, 1000);
++    answer_polkit(&mut bus, false);
++    let reply = reply_to(&mut bus, serial);
++    assert_eq!(reply.error_name().unwrap().as_str(), ACCESS_DENIED);
++    assert!(calls.borrow().is_empty());
++}
++
++#[test]
++fn an_unknown_caller_gets_nothing() {
++    let (mut bus, calls) = service(4);
++    let serial = call(&mut bus, "Unset");
++    answer_uid(&mut bus, 4242);
++    let reply = reply_to(&mut bus, serial);
++    assert_eq!(reply.error_name().unwrap().as_str(), FAILED);
++    assert!(calls.borrow().is_empty());
++}
++
++#[test]
++fn reads_only_well_formed_pins() {
++    assert_eq!(
++        read_pin(&b"1234"[..]).as_deref().map(|p| p.as_slice()),
++        Some(&b"1234"[..])
++    );
++    assert!(read_pin(&b"123456\n"[..]).is_some());
++    for bad in [
++        &b"123"[..],
++        b"12345",
++        b"12a4",
++        b"1234567",
++        b"",
++        &[b'1'; 100],
++    ] {
++        assert!(read_pin(bad).is_none());
++    }
++}
+diff --git a/packaging/nfpm/nfpm.yaml b/packaging/nfpm/nfpm.yaml
+index 09ac98a..d5a8e0c 100644
+--- a/packaging/nfpm/nfpm.yaml
++++ b/packaging/nfpm/nfpm.yaml
+@@ -75,6 +75,32 @@ contents:
+     file_info:
+       mode: 0755
+ 
++  # org.mechanix.Pin1: lets a user set their own PIN (D-Bus activated).
++  - src: ./target/aarch64-unknown-linux-gnu/release/mxpind
++    dst: /usr/libexec/mechanix/mxpind
++    file_info:
++      mode: 0755
++
++  - src: ./crates/mxpind/resources/systemd/mxpind.service
++    dst: /usr/lib/systemd/system/mxpind.service
++    file_info:
++      mode: 0644
++
++  - src: ./crates/mxpind/resources/dbus-1/system.d/org.mechanix.Pin1.conf
++    dst: /usr/share/dbus-1/system.d/org.mechanix.Pin1.conf
++    file_info:
++      mode: 0644
++
++  - src: ./crates/mxpind/resources/dbus-1/system-services/org.mechanix.Pin1.service
++    dst: /usr/share/dbus-1/system-services/org.mechanix.Pin1.service
++    file_info:
++      mode: 0644
++
++  - src: ./crates/mxpind/resources/polkit-1/actions/org.mechanix.mxpin.policy
++    dst: /usr/share/polkit-1/actions/org.mechanix.mxpin.policy
++    file_info:
++      mode: 0644
++
+   - src: ./crates/mxpin-tool/resources/sysusers.d/mxpin.conf
+     dst: /usr/lib/sysusers.d/mxpin.conf
+     file_info:

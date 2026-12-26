@@ -65,6 +65,7 @@ for elf in \
     /usr/bin/mechanix-launcher \
     /usr/bin/mechanix-greeter \
     /usr/libexec/mechanix/mxpin \
+    /usr/libexec/mechanix/mxpind \
     /usr/lib64/security/pam_mxpin.so \
     /usr/bin/mxbrightnessd \
     /usr/bin/mxclockd \

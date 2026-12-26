@@ -31,6 +31,14 @@ git -C "${src}" checkout -q FETCH_HEAD
 git config --global --add safe.directory "${src}"
 cd "${src}"
 
+# Uru's patches on the pin, developed on the `uru` branch of the RP6 fork.
+patched=
+for p in "/build/packages/${pkg}/uru/patches"/*.patch; do
+    [[ -e "${p}" ]] || continue
+    git apply --index "${p}"
+    patched=.uru
+done
+
 if [[ "${BUILD:-rust}" == "rust" ]]; then
     # shellcheck disable=SC2086
     cargo build --release --target aarch64-unknown-linux-gnu ${CARGO_ARGS:-}
@@ -41,7 +49,7 @@ if [[ -f "/build/packages/${pkg}/post-build.sh" ]]; then
 fi
 
 export PKG_VERSION="${VERSION}"
-export PKG_RELEASE="1.git${COMMIT:0:7}.fc44"
+export PKG_RELEASE="1${patched}.git${COMMIT:0:7}.fc44"
 export PKG_ARCH="aarch64"
 
 mkdir -p /rpms
