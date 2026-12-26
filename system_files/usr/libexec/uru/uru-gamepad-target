@@ -2,19 +2,23 @@
 # uru-gamepad-target {desktop|gamemode|auto}: which virtual pad InputPlumber publishes.
 # Game Mode keeps Armada's Steam-facing controller type (deck-uhid by default). That target is
 # hidraw-only, so outside Steam no SDL or evdev app sees a pad: desktop sessions get a standard
-# pad instead (xbox-series, or ds5 for gyro, from /etc/uru/gamepad.conf).
+# pad instead: the user's Settings > Controller choice (mxconfig org.mechanix.input gamepad.target;
+# xbox-series, xb360, or ds5 for gyro). An admin default goes in mxconfig's /etc layer.
 set -u
 
 SERVICE=org.shadowblip.InputPlumber
 IFACE=org.shadowblip.Input.CompositeDevice
-CONF=${URU_GAMEPAD_CONF:-/etc/uru/gamepad.conf}
+MXCONFIG=${URU_MXCONFIG:-mxconfig}
 CONTROLLER_TYPE=${URU_CONTROLLER_TYPE:-/usr/libexec/armada/controller-type}
 DEFAULT_USER=${URU_DEFAULT_USER:-armada}
 GAMEMODE_UNIT=gamescope-session-plus@steam.service
 
 desktop_target() {
-    local t=""
-    [[ -r "${CONF}" ]] && t=$(sed -n 's/^desktop_target=//p' "${CONF}" | tail -n 1)
+    local -a dump=("${MXCONFIG}" dump org.mechanix.input)
+    # As root (at InputPlumber's start), read the session user's choice.
+    [[ $(id -u) -eq 0 ]] && dump=(runuser -u "${DEFAULT_USER}" -- "${dump[@]}")
+    local t
+    t=$("${dump[@]}" 2>/dev/null | sed -n 's/^ *gamepad\.target = "\([a-z0-9-]*\)".*/\1/p' | tail -n 1)
     case "${t}" in
         xbox-series|xb360|ds5) echo "${t}" ;;
         *) echo xbox-series ;;

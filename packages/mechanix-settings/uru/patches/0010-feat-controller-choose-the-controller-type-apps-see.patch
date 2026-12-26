@@ -1,0 +1,1088 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mufeed Ali <me@mufeed.dev>
+Date: Sat, 26 Dec 2026 16:04:23 +0530
+Subject: [PATCH] feat(controller): choose the controller type apps see
+
+A Controller page, shown when InputPlumber manages the device's controller: Xbox Series, Xbox 360 or
+DualSense (gyro and a touchpad). The choice is a user setting in a new app namespace,
+org.mechanix.input (gamepad.target, schema shipped here and installed for other readers), through
+its generated client, so the session can apply it whenever InputPlumber starts or the session
+changes; the page also presents it at once with InputPlumber's SetTargetDevices.
+---
+ lib/app_blocs.dart                            |   9 ++
+ lib/app_repositories.dart                     |   5 +
+ lib/core/constants/app_routes.dart            |   1 +
+ .../exceptions/controller_exceptions.dart     |   6 +
+ .../controller/blocs/controller_bloc.dart     |  94 ++++++++++++
+ .../repositories/controller_repository.dart   |  16 ++
+ .../controller_repository_impl.dart           |  76 ++++++++++
+ .../data/services/inputplumber_service.dart   |  62 ++++++++
+ .../screens/controller_screen.dart            | 111 ++++++++++++++
+ .../screens/settings_menu_screen.dart         |  15 ++
+ lib/generated/input.dart                      | 133 +++++++++++++++++
+ lib/l10n/app_en.arb                           |   9 ++
+ lib/l10n/app_localizations.dart               |  54 +++++++
+ lib/l10n/app_localizations_en.dart            |  28 ++++
+ lib/main.dart                                 |   2 +
+ packaging/mxconfig/org.mechanix.settings.toml |   5 +
+ packaging/nfpm/nfpm.yaml                      |   2 +
+ schema/org.mechanix.input.toml                |  14 ++
+ .../controller_repository_test.dart           |  44 ++++++
+ test/features/controller/controller_test.dart | 137 ++++++++++++++++++
+ .../controller/fake_inputplumber.dart         |  20 +++
+ 21 files changed, 843 insertions(+)
+ create mode 100644 lib/core/exceptions/controller_exceptions.dart
+ create mode 100644 lib/features/controller/blocs/controller_bloc.dart
+ create mode 100644 lib/features/controller/data/repositories/controller_repository.dart
+ create mode 100644 lib/features/controller/data/repositories/controller_repository_impl.dart
+ create mode 100644 lib/features/controller/data/services/inputplumber_service.dart
+ create mode 100644 lib/features/controller/presentation/screens/controller_screen.dart
+ create mode 100644 lib/generated/input.dart
+ create mode 100644 schema/org.mechanix.input.toml
+ create mode 100644 test/features/controller/controller_repository_test.dart
+ create mode 100644 test/features/controller/controller_test.dart
+ create mode 100644 test/features/controller/fake_inputplumber.dart
+
+diff --git a/lib/app_blocs.dart b/lib/app_blocs.dart
+index a416d2f..733d3c4 100644
+--- a/lib/app_blocs.dart
++++ b/lib/app_blocs.dart
+@@ -23,6 +23,8 @@ import 'package:mechanix_settings/features/lighting/data/repositories/lighting_r
+ import 'package:mechanix_settings/features/lock_screen/blocs/lock_screen_bloc.dart';
+ import 'package:mechanix_settings/features/lock_screen/blocs/lock_screen_event.dart';
+ import 'package:mechanix_settings/features/lock_screen/data/repositories/lock_screen_repository.dart';
++import 'package:mechanix_settings/features/controller/blocs/controller_bloc.dart';
++import 'package:mechanix_settings/features/controller/data/repositories/controller_repository.dart';
+ import 'package:mechanix_settings/features/performance/blocs/performance_bloc.dart';
+ import 'package:mechanix_settings/features/performance/blocs/performance_event.dart';
+ import 'package:mechanix_settings/features/performance/data/repositories/performance_repository.dart';
+@@ -102,6 +104,13 @@ class AppBlocs extends StatelessWidget {
+               PerformanceBloc(context.read<PerformanceRepository>())
+                 ..add(const PerformanceStarted()),
+         ),
++        // Not lazy: the settings menu shows Controller only on a device that has one.
++        BlocProvider<ControllerBloc>(
++          lazy: false,
++          create: (context) =>
++              ControllerBloc(context.read<ControllerRepository>())
++                ..add(const ControllerStarted()),
++        ),
+         BlocProvider<LockScreenBloc>(
+           create: (context) =>
+               LockScreenBloc(context.read<LockScreenRepository>())
+diff --git a/lib/app_repositories.dart b/lib/app_repositories.dart
+index b4739a6..9db8249 100644
+--- a/lib/app_repositories.dart
++++ b/lib/app_repositories.dart
+@@ -15,6 +15,8 @@ import 'package:mechanix_settings/features/lighting/data/repositories/lighting_r
+ import 'package:mechanix_settings/features/lighting/data/repositories/lighting_repository_impl.dart';
+ import 'package:mechanix_settings/features/lock_screen/data/repositories/lock_screen_repository.dart';
+ import 'package:mechanix_settings/features/lock_screen/data/repositories/lock_screen_repository_impl.dart';
++import 'package:mechanix_settings/features/controller/data/repositories/controller_repository.dart';
++import 'package:mechanix_settings/features/controller/data/repositories/controller_repository_impl.dart';
+ import 'package:mechanix_settings/features/performance/data/repositories/performance_repository.dart';
+ import 'package:mechanix_settings/features/performance/data/repositories/performance_repository_impl.dart';
+ import 'package:mechanix_settings/features/language/data/repositories/language_repository_impl.dart';
+@@ -66,6 +68,9 @@ class AppRepositories extends StatelessWidget {
+         RepositoryProvider<PerformanceRepository>(
+           create: (_) => PerformanceRepositoryImpl(),
+         ),
++        RepositoryProvider<ControllerRepository>(
++          create: (_) => ControllerRepositoryImpl(),
++        ),
+       ],
+       child: child,
+     );
+diff --git a/lib/core/constants/app_routes.dart b/lib/core/constants/app_routes.dart
+index d962663..51e04fc 100644
+--- a/lib/core/constants/app_routes.dart
++++ b/lib/core/constants/app_routes.dart
+@@ -8,5 +8,6 @@ class AppRoutes {
+   static const lighting = '/lighting';
+   static const lockScreen = '/lock-screen';
+   static const performance = '/performance';
++  static const controller = '/controller';
+ }
+ 
+diff --git a/lib/core/exceptions/controller_exceptions.dart b/lib/core/exceptions/controller_exceptions.dart
+new file mode 100644
+index 0000000..ffa2b81
+--- /dev/null
++++ b/lib/core/exceptions/controller_exceptions.dart
+@@ -0,0 +1,6 @@
++class SetControllerTargetException implements Exception {
++  const SetControllerTargetException();
++
++  @override
++  String toString() => 'Failed to change the controller type.';
++}
+diff --git a/lib/features/controller/blocs/controller_bloc.dart b/lib/features/controller/blocs/controller_bloc.dart
+new file mode 100644
+index 0000000..98f1ea1
+--- /dev/null
++++ b/lib/features/controller/blocs/controller_bloc.dart
+@@ -0,0 +1,94 @@
++import 'package:equatable/equatable.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
++import 'package:mechanix_settings/core/exceptions/controller_exceptions.dart';
++import 'package:mechanix_settings/core/utils/app_logger.dart';
++import 'package:mechanix_settings/features/controller/data/repositories/controller_repository.dart';
++import 'package:mechanix_settings/generated/input.dart';
++
++sealed class ControllerEvent extends Equatable {
++  const ControllerEvent();
++
++  @override
++  List<Object?> get props => [];
++}
++
++class ControllerStarted extends ControllerEvent {
++  const ControllerStarted();
++}
++
++class ControllerTargetSelected extends ControllerEvent {
++  final GamepadTarget target;
++  const ControllerTargetSelected(this.target);
++
++  @override
++  List<Object?> get props => [target];
++}
++
++class ControllerState extends Equatable {
++  final bool available;
++  final GamepadTarget target;
++
++  /// The last change failed; shown once.
++  final bool failed;
++
++  const ControllerState({
++    this.available = false,
++    this.target = GamepadTarget.xboxSeries,
++    this.failed = false,
++  });
++
++  ControllerState copyWith({
++    bool? available,
++    GamepadTarget? target,
++    bool failed = false,
++  }) => ControllerState(
++    available: available ?? this.available,
++    target: target ?? this.target,
++    failed: failed,
++  );
++
++  @override
++  List<Object?> get props => [available, target, failed];
++}
++
++class ControllerBloc extends Bloc<ControllerEvent, ControllerState> {
++  final ControllerRepository _repository;
++
++  ControllerBloc(this._repository) : super(const ControllerState()) {
++    on<ControllerStarted>(_onStarted);
++    on<ControllerTargetSelected>(_onSelected);
++  }
++
++  Future<void> _onStarted(
++    ControllerStarted event,
++    Emitter<ControllerState> emit,
++  ) async {
++    if (!await _repository.isAvailable()) return;
++    try {
++      final target = await _repository.getTarget();
++      emit(state.copyWith(available: true, target: target));
++    } catch (e, stack) {
++      AppLogger.e("ControllerBloc: reading the target", error: e, stack: stack);
++      return;
++    }
++    await emit.onEach<GamepadTarget>(
++      _repository.targetChanges(),
++      onData: (target) => emit(state.copyWith(target: target)),
++      onError: (e, stack) =>
++          AppLogger.e("ControllerBloc: changes", error: e, stack: stack),
++    );
++  }
++
++  Future<void> _onSelected(
++    ControllerTargetSelected event,
++    Emitter<ControllerState> emit,
++  ) async {
++    final before = state.target;
++    emit(state.copyWith(target: event.target));
++    try {
++      await _repository.setTarget(event.target);
++    } on SetControllerTargetException {
++      emit(state.copyWith(target: before, failed: true));
++    }
++  }
++}
+diff --git a/lib/features/controller/data/repositories/controller_repository.dart b/lib/features/controller/data/repositories/controller_repository.dart
+new file mode 100644
+index 0000000..a0d6835
+--- /dev/null
++++ b/lib/features/controller/data/repositories/controller_repository.dart
+@@ -0,0 +1,16 @@
++import 'package:mechanix_settings/generated/input.dart';
++
++abstract class ControllerRepository {
++  /// Whether the device has a controller InputPlumber manages.
++  Future<bool> isAvailable();
++
++  Future<GamepadTarget> getTarget();
++
++  /// Saves [target] and presents it now.
++  Future<void> setTarget(GamepadTarget target);
++
++  /// The saved target as it changes, here or elsewhere.
++  Stream<GamepadTarget> targetChanges();
++
++  Future<void> close();
++}
+diff --git a/lib/features/controller/data/repositories/controller_repository_impl.dart b/lib/features/controller/data/repositories/controller_repository_impl.dart
+new file mode 100644
+index 0000000..857f4be
+--- /dev/null
++++ b/lib/features/controller/data/repositories/controller_repository_impl.dart
+@@ -0,0 +1,76 @@
++import 'package:mechanix_settings/core/constants/app_id.dart';
++import 'package:mechanix_settings/core/exceptions/controller_exceptions.dart';
++import 'package:mechanix_settings/core/utils/app_logger.dart';
++import 'package:mechanix_settings/features/controller/data/services/inputplumber_service.dart';
++import 'package:mechanix_settings/generated/input.dart';
++import 'package:mxconfig_dart/mxconfig.dart';
++import 'controller_repository.dart';
++
++/// The controller type is a user setting (`org.mechanix.input`, granted by this
++/// app's manifest), which the session applies whenever InputPlumber starts or
++/// the session changes; this app also applies it at once.
++class ControllerRepositoryImpl implements ControllerRepository {
++  final InputPlumberService _inputPlumber;
++  final Future<InputSettings> Function() _openSettings;
++  Future<InputSettings>? _opening;
++
++  ControllerRepositoryImpl({
++    InputPlumberService? inputPlumber,
++    Future<InputSettings> Function()? openSettings,
++  }) : _inputPlumber = inputPlumber ?? InputPlumberService(),
++       _openSettings = openSettings ?? _openInputSettings;
++
++  static Future<InputSettings> _openInputSettings() {
++    Settings.appId ??= settingsAppId;
++    return InputSettings.open();
++  }
++
++  Future<InputSettings> _settings() async {
++    final opening = _opening ??= _openSettings();
++    try {
++      return await opening;
++    } catch (_) {
++      if (identical(_opening, opening)) _opening = null;
++      rethrow;
++    }
++  }
++
++  @override
++  Future<bool> isAvailable() async {
++    try {
++      return (await _inputPlumber.compositeDevices()).isNotEmpty;
++    } catch (e, stack) {
++      AppLogger.e("Failed to find InputPlumber", error: e, stack: stack);
++      return false;
++    }
++  }
++
++  @override
++  Future<GamepadTarget> getTarget() async => (await _settings()).gamepad.target;
++
++  @override
++  Future<void> setTarget(GamepadTarget target) async {
++    try {
++      (await _settings()).gamepad.setTarget(target);
++      await _inputPlumber.apply(target);
++    } catch (e, stack) {
++      AppLogger.e("Failed to set the controller type", error: e, stack: stack);
++      throw const SetControllerTargetException();
++    }
++  }
++
++  @override
++  Stream<GamepadTarget> targetChanges() async* {
++    await for (final change in (await _settings()).changes()) {
++      if (change case GamepadTargetChange(:final value)) yield value;
++    }
++  }
++
++  @override
++  Future<void> close() async {
++    final opening = _opening;
++    _opening = null;
++    (await opening)?.settings.dispose();
++    await _inputPlumber.close();
++  }
++}
+diff --git a/lib/features/controller/data/services/inputplumber_service.dart b/lib/features/controller/data/services/inputplumber_service.dart
+new file mode 100644
+index 0000000..f7cfa0b
+--- /dev/null
++++ b/lib/features/controller/data/services/inputplumber_service.dart
+@@ -0,0 +1,62 @@
++import 'package:dbus/dbus.dart';
++import 'package:mechanix_settings/generated/input.dart';
++
++/// InputPlumber on the system bus: the virtual controller its composite
++/// devices (the device's built-in pad) present to apps.
++class InputPlumberService {
++  static const String busName = 'org.shadowblip.InputPlumber';
++  static const String rootPath = '/org/shadowblip/InputPlumber';
++  static const String compositeIface = 'org.shadowblip.Input.CompositeDevice';
++
++  final DBusClient? _injectedClient;
++  DBusClient? _client;
++
++  InputPlumberService({DBusClient? client}) : _injectedClient = client;
++
++  DBusClient get _bus => _client ??= _injectedClient ?? DBusClient.system();
++
++  /// The composite devices' object paths; empty without InputPlumber.
++  Future<List<DBusObjectPath>> compositeDevices() async {
++    try {
++      final root = DBusRemoteObject(
++        _bus,
++        name: busName,
++        path: DBusObjectPath(rootPath),
++      );
++      final node = await root.introspect();
++      return [
++        for (final child in node.children)
++          if (child.name?.startsWith('CompositeDevice') ?? false)
++            DBusObjectPath('$rootPath/${child.name}'),
++      ];
++    } on DBusServiceUnknownException {
++      return const [];
++    }
++  }
++
++  /// The targets to present for [target]: the pad, plus a keyboard and mouse
++  /// for the device's extra buttons, and a touchpad beside pads without one.
++  static List<String> targetsFor(GamepadTarget target) => [
++    target.value,
++    'keyboard',
++    'mouse',
++    if (target != GamepadTarget.ds5) 'touchpad',
++  ];
++
++  /// Presents [target] on every composite device.
++  Future<void> apply(GamepadTarget target) async {
++    for (final path in await compositeDevices()) {
++      await DBusRemoteObject(_bus, name: busName, path: path).callMethod(
++        compositeIface,
++        'SetTargetDevices',
++        [DBusArray.string(targetsFor(target))],
++        replySignature: DBusSignature.empty,
++      );
++    }
++  }
++
++  Future<void> close() async {
++    if (_injectedClient == null) await _client?.close();
++    _client = null;
++  }
++}
+diff --git a/lib/features/controller/presentation/screens/controller_screen.dart b/lib/features/controller/presentation/screens/controller_screen.dart
+new file mode 100644
+index 0000000..94e9ce0
+--- /dev/null
++++ b/lib/features/controller/presentation/screens/controller_screen.dart
+@@ -0,0 +1,111 @@
++import 'package:flutter/material.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
++import 'package:mechanix_settings/core/constants/icons.dart';
++import 'package:mechanix_settings/features/controller/blocs/controller_bloc.dart';
++import 'package:mechanix_settings/generated/input.dart';
++import 'package:mechanix_settings/l10n/app_localizations.dart';
++import 'package:widgets/widgets.dart';
++
++class ControllerScreen extends StatelessWidget {
++  const ControllerScreen({super.key});
++
++  static (String, String) labels(AppLocalizations l10n, GamepadTarget t) =>
++      switch (t) {
++        GamepadTarget.xboxSeries => (
++          l10n.controllerXboxSeries,
++          l10n.controllerXboxSeriesHint,
++        ),
++        GamepadTarget.xb360 => (l10n.controllerXb360, l10n.controllerXb360Hint),
++        GamepadTarget.ds5 => (l10n.controllerDs5, l10n.controllerDs5Hint),
++      };
++
++  @override
++  Widget build(BuildContext context) {
++    final l10n = AppLocalizations.of(context)!;
++    final theme = Theme.of(context);
++
++    return BlocListener<ControllerBloc, ControllerState>(
++      listenWhen: (a, b) => b.failed && !a.failed,
++      listener: (context, _) => ScaffoldMessenger.of(
++        context,
++      ).showSnackBar(SnackBar(content: Text(l10n.controllerSetFailed))),
++      child: Scaffold(
++        backgroundColor: theme.colorScheme.surfaceContainerLowest,
++        appBar: MechanixAppBar.small(
++          primary: false,
++          leading: MechanixIconButton.standard(
++            size: IconButtonSize.small,
++            icon: ImageIcon(
++              const AssetImage(SettingIcons.back),
++              color: theme.colorScheme.onSurface,
++            ),
++            onPressed: () => Navigator.pop(context),
++          ),
++          titleSpacing: 0,
++          leadingWidth: 48,
++          title: Text(
++            l10n.controller.toUpperCase(),
++            style: theme.textTheme.headlineSmall!.copyWith(
++              color: theme.colorScheme.onSurface,
++            ),
++          ),
++          backgroundColor: Colors.transparent,
++        ),
++        body: BlocBuilder<ControllerBloc, ControllerState>(
++          builder: (context, state) {
++            final bloc = context.read<ControllerBloc>();
++            return SingleChildScrollView(
++              child: Column(
++                spacing: 8,
++                crossAxisAlignment: CrossAxisAlignment.start,
++                children: [
++                  Padding(
++                    padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
++                    child: Text(
++                      l10n.controllerTypeHint,
++                      style: theme.textTheme.bodyMedium?.copyWith(
++                        color: theme.colorScheme.onSurfaceVariant,
++                      ),
++                    ),
++                  ),
++                  for (final target in GamepadTarget.values)
++                    MechanixListTile(
++                      key: ValueKey('controller_${target.value}'),
++                      contentPadding: const EdgeInsets.symmetric(
++                        vertical: 8,
++                        horizontal: 12,
++                      ),
++                      onTap: () => bloc.add(ControllerTargetSelected(target)),
++                      leadingWidgets: [
++                        MechanixRadio<GamepadTarget>(
++                          value: target,
++                          groupValue: state.target,
++                          onChanged: (_) =>
++                              bloc.add(ControllerTargetSelected(target)),
++                        ),
++                      ],
++                      label: Column(
++                        crossAxisAlignment: CrossAxisAlignment.start,
++                        children: [
++                          Text(
++                            labels(l10n, target).$1,
++                            style: theme.textTheme.titleLarge,
++                          ),
++                          Text(
++                            labels(l10n, target).$2,
++                            style: theme.textTheme.bodyMedium?.copyWith(
++                              color: theme.colorScheme.onSurfaceVariant,
++                            ),
++                          ),
++                        ],
++                      ),
++                    ),
++                ],
++              ),
++            );
++          },
++        ),
++      ),
++    );
++  }
++}
+diff --git a/lib/features/settings_menu/presentation/screens/settings_menu_screen.dart b/lib/features/settings_menu/presentation/screens/settings_menu_screen.dart
+index be9f2f8..bd78219 100644
+--- a/lib/features/settings_menu/presentation/screens/settings_menu_screen.dart
++++ b/lib/features/settings_menu/presentation/screens/settings_menu_screen.dart
+@@ -16,6 +16,7 @@ import 'package:mechanix_settings/features/date_time/presentation/screens/date_t
+ import 'package:mechanix_settings/features/display/presentation/screens/display_screen.dart';
+ import 'package:mechanix_settings/features/battery/presentation/screens/battery_screen.dart';
+ import 'package:mechanix_settings/features/lighting/blocs/lighting_bloc.dart';
++import 'package:mechanix_settings/features/controller/blocs/controller_bloc.dart';
+ import 'package:mechanix_settings/features/performance/blocs/performance_bloc.dart';
+ import 'package:mechanix_settings/l10n/app_localizations.dart';
+ 
+@@ -133,6 +134,20 @@ class SettingsMenuScreenState extends State<SettingsMenuScreen> {
+                       },
+                     ),
+ 
++                  if (context.select((ControllerBloc b) => b.state.available))
++                    SectionItem(
++                      title: AppLocalizations.of(context)!.controller,
++                      titleStyle: Theme.of(context).textTheme.bodyLarge,
++                      leading: const Icon(
++                        Icons.sports_esports_outlined,
++                        size: 24,
++                        color: AppColors.onSurfaceVariant,
++                      ),
++                      onTap: () {
++                        Navigator.of(context).pushNamed(AppRoutes.controller);
++                      },
++                    ),
++
+                   if (context.select((PerformanceBloc b) => b.state.available))
+                     SectionItem(
+                       title: AppLocalizations.of(context)!.performance,
+diff --git a/lib/generated/input.dart b/lib/generated/input.dart
+new file mode 100644
+index 0000000..7745a3c
+--- /dev/null
++++ b/lib/generated/input.dart
+@@ -0,0 +1,133 @@
++// Generated by mxconfig-codegen from `org.mechanix.input` (schema v1). Do not edit.
++
++import 'dart:core' as $core;
++
++import 'package:mxconfig_dart/mxconfig.dart' as $mx;
++
++/// The values `gamepad.target` accepts.
++enum GamepadTarget {
++  xboxSeries('xbox-series'),
++  xb360('xb360'),
++  ds5('ds5');
++
++  const GamepadTarget(this.value);
++
++  /// The value as written in the schema.
++  final $core.String value;
++
++  /// The value spelled `text` in the schema, if any.
++  static GamepadTarget? parse($core.String? text) => switch (text) {
++        'xbox-series' => GamepadTarget.xboxSeries,
++        'xb360' => GamepadTarget.xb360,
++        'ds5' => GamepadTarget.ds5,
++        _ => null,
++      };
++}
++
++/// The namespace this client reads and writes.
++const $core.String _namespace = 'org.mechanix.input';
++
++/// The schema text, which the client reads with.
++const $core.String _schema =
++    'namespace = "org.mechanix.input"\n'
++    'version = 1\n'
++    'dir = "mechanix/input"\n'
++    '\n'
++    '[groups.gamepad]\n'
++    'label = "Gamepad"\n'
++    'order = 10\n'
++    '\n'
++    '[keys.gamepad.target]\n'
++    'type = "enum"\n'
++    'values = ["xbox-series", "xb360", "ds5"]\n'
++    'default = "xbox-series"\n'
++    'label = "Controller type"\n'
++    'description = "The controller InputPlumber presents to apps. DualSense adds the gyro and a touchpad."\n';
++
++/// A typed handle on `org.mechanix.input`.
++class InputSettings {
++  InputSettings._(this.settings);
++
++  /// The untyped handle: its schema, revision and diagnostics.
++  final $mx.Settings settings;
++
++  /// Open the namespace with the schema it was generated from.
++  static $core.Future<InputSettings> open({$core.String? libraryPath}) async =>
++      InputSettings._(await $mx.Settings.open(_namespace,
++          schema: _schema, libraryPath: libraryPath));
++
++  /// Every change as a typed [InputSettingsChange].
++  $core.Stream<InputSettingsChange> changes() =>
++      settings.watchTyped(InputSettingsChange.from, InputSettingsChange.fromAsset);
++
++  /// Edits to several keys, written together as one batch.
++  InputSettingsEdit edit() => InputSettingsEdit._(settings.edit());
++
++  /// The `gamepad` group.
++  Gamepad get gamepad => Gamepad._(settings);
++}
++
++/// Edits to `org.mechanix.input`, written together by [write].
++class InputSettingsEdit {
++  InputSettingsEdit._(this._edit);
++
++  final $mx.SettingsEdit _edit;
++
++  /// The controller InputPlumber presents to apps. DualSense adds the gyro and a touchpad.
++  InputSettingsEdit gamepadTarget(GamepadTarget value) => this.._edit.setString('gamepad.target', value.value);
++
++  /// Unset `gamepad.target`, so a lower layer or the default applies.
++  InputSettingsEdit clearGamepadTarget() => this.._edit.clear('gamepad.target');
++
++  /// Write the edits as one batch.
++  void write() => _edit.write();
++}
++
++/// The `gamepad` group of `org.mechanix.input`.
++class Gamepad {
++  Gamepad._(this.settings);
++
++  final $mx.Settings settings;
++
++  /// The controller InputPlumber presents to apps. DualSense adds the gyro and a touchpad.
++  GamepadTarget get target => GamepadTarget.parse(settings.getString('gamepad.target')) ?? GamepadTarget.xboxSeries;
++
++  /// Set it for the user.
++  void setTarget(GamepadTarget value) => settings.setString('gamepad.target', value.value);
++
++  /// Unset it, so a lower layer or the default applies.
++  void clearTarget() => settings.clear('gamepad.target');
++}
++
++/// A change in `org.mechanix.input`, with the key's new value in its type.
++sealed class InputSettingsChange<T> {
++  const InputSettingsChange(this.value);
++
++  final T value;
++
++  @$core.override
++  $core.bool operator ==($core.Object other) =>
++      other.runtimeType == runtimeType && other is InputSettingsChange && other.value == value;
++
++  @$core.override
++  $core.int get hashCode => $core.Object.hash(runtimeType, value);
++
++  /// [change] as a typed change, if it is for one of these keys.
++  static InputSettingsChange? from($mx.Change change) => switch (change.key) {
++        'gamepad.target' => GamepadTargetChange(GamepadTarget.parse(change.stringValue) ?? GamepadTarget.xboxSeries),
++        _ => null,
++      };
++
++  /// The typed change for asset [id], if it is one of these assets.
++  static InputSettingsChange? fromAsset($core.String id) => switch (id) {
++        _ => null,
++      };
++}
++
++/// `gamepad.target` changed.
++final class GamepadTargetChange extends InputSettingsChange<GamepadTarget> {
++  const GamepadTargetChange(super.value);
++
++  @$core.override
++  $core.String toString() => 'gamepad.target = $value';
++}
+diff --git a/lib/l10n/app_en.arb b/lib/l10n/app_en.arb
+index 8251bc5..50f81da 100644
+--- a/lib/l10n/app_en.arb
++++ b/lib/l10n/app_en.arb
+@@ -758,6 +758,15 @@
+     }
+   },
+   "performanceSetFailed": "Failed to change the performance setting.",
++  "controller": "Controller",
++  "controllerTypeHint": "The controller apps see. Games built for one type show its buttons.",
++  "controllerXboxSeries": "Xbox Series",
++  "controllerXboxSeriesHint": "Works with most apps and games.",
++  "controllerXb360": "Xbox 360",
++  "controllerXb360Hint": "For older games that only know this one.",
++  "controllerDs5": "DualSense",
++  "controllerDs5Hint": "Adds motion controls (gyro) and a touchpad.",
++  "controllerSetFailed": "Failed to change the controller type.",
+   "lockScreen": "Lock screen",
+   "lockScreenPin": "PIN",
+   "lockScreenPinOff": "Off",
+diff --git a/lib/l10n/app_localizations.dart b/lib/l10n/app_localizations.dart
+index 466a02a..4c1ae2e 100644
+--- a/lib/l10n/app_localizations.dart
++++ b/lib/l10n/app_localizations.dart
+@@ -2110,6 +2110,60 @@ abstract class AppLocalizations {
+   /// **'Failed to change the performance setting.'**
+   String get performanceSetFailed;
+ 
++  /// No description provided for @controller.
++  ///
++  /// In en, this message translates to:
++  /// **'Controller'**
++  String get controller;
++
++  /// No description provided for @controllerTypeHint.
++  ///
++  /// In en, this message translates to:
++  /// **'The controller apps see. Games built for one type show its buttons.'**
++  String get controllerTypeHint;
++
++  /// No description provided for @controllerXboxSeries.
++  ///
++  /// In en, this message translates to:
++  /// **'Xbox Series'**
++  String get controllerXboxSeries;
++
++  /// No description provided for @controllerXboxSeriesHint.
++  ///
++  /// In en, this message translates to:
++  /// **'Works with most apps and games.'**
++  String get controllerXboxSeriesHint;
++
++  /// No description provided for @controllerXb360.
++  ///
++  /// In en, this message translates to:
++  /// **'Xbox 360'**
++  String get controllerXb360;
++
++  /// No description provided for @controllerXb360Hint.
++  ///
++  /// In en, this message translates to:
++  /// **'For older games that only know this one.'**
++  String get controllerXb360Hint;
++
++  /// No description provided for @controllerDs5.
++  ///
++  /// In en, this message translates to:
++  /// **'DualSense'**
++  String get controllerDs5;
++
++  /// No description provided for @controllerDs5Hint.
++  ///
++  /// In en, this message translates to:
++  /// **'Adds motion controls (gyro) and a touchpad.'**
++  String get controllerDs5Hint;
++
++  /// No description provided for @controllerSetFailed.
++  ///
++  /// In en, this message translates to:
++  /// **'Failed to change the controller type.'**
++  String get controllerSetFailed;
++
+   /// No description provided for @lockScreen.
+   ///
+   /// In en, this message translates to:
+diff --git a/lib/l10n/app_localizations_en.dart b/lib/l10n/app_localizations_en.dart
+index 12e8714..2cbfc7a 100644
+--- a/lib/l10n/app_localizations_en.dart
++++ b/lib/l10n/app_localizations_en.dart
+@@ -1121,6 +1121,34 @@ class AppLocalizationsEn extends AppLocalizations {
+   String get performanceSetFailed =>
+       'Failed to change the performance setting.';
+ 
++  @override
++  String get controller => 'Controller';
++
++  @override
++  String get controllerTypeHint =>
++      'The controller apps see. Games built for one type show its buttons.';
++
++  @override
++  String get controllerXboxSeries => 'Xbox Series';
++
++  @override
++  String get controllerXboxSeriesHint => 'Works with most apps and games.';
++
++  @override
++  String get controllerXb360 => 'Xbox 360';
++
++  @override
++  String get controllerXb360Hint => 'For older games that only know this one.';
++
++  @override
++  String get controllerDs5 => 'DualSense';
++
++  @override
++  String get controllerDs5Hint => 'Adds motion controls (gyro) and a touchpad.';
++
++  @override
++  String get controllerSetFailed => 'Failed to change the controller type.';
++
+   @override
+   String get lockScreen => 'Lock screen';
+ 
+diff --git a/lib/main.dart b/lib/main.dart
+index 575fec5..71f29d6 100644
+--- a/lib/main.dart
++++ b/lib/main.dart
+@@ -21,6 +21,7 @@ import 'package:mechanix_settings/features/sound/presentation/screens/sound_scre
+ import 'package:mechanix_settings/features/language/presentation/screens/language_screen.dart';
+ import 'package:mechanix_settings/features/lighting/presentation/screens/lighting_screen.dart';
+ import 'package:mechanix_settings/features/lock_screen/presentation/screens/lock_screen_screen.dart';
++import 'package:mechanix_settings/features/controller/presentation/screens/controller_screen.dart';
+ import 'package:mechanix_settings/features/performance/presentation/screens/performance_screen.dart';
+ import 'package:mechanix_settings/l10n/app_localizations.dart';
+ import 'package:mechanix_settings/app_blocs.dart';
+@@ -121,6 +122,7 @@ class MechanixSettingsApp extends StatelessWidget {
+             AppRoutes.lighting: (_) => const LightingScreen(),
+             AppRoutes.lockScreen: (_) => const LockScreenScreen(),
+             AppRoutes.performance: (_) => const PerformanceScreen(),
++            AppRoutes.controller: (_) => const ControllerScreen(),
+           },
+         );
+       },
+diff --git a/packaging/mxconfig/org.mechanix.settings.toml b/packaging/mxconfig/org.mechanix.settings.toml
+index 6b8c576..3f820f8 100644
+--- a/packaging/mxconfig/org.mechanix.settings.toml
++++ b/packaging/mxconfig/org.mechanix.settings.toml
+@@ -10,3 +10,8 @@ access = "read-write"
+ [[settings]]
+ namespace = "org.mechanix.lockscreen"
+ access = "read-write"
++
++# Controller: the controller type apps see (Settings ships this schema).
++[[settings]]
++namespace = "org.mechanix.input"
++access = "read-write"
+diff --git a/packaging/nfpm/nfpm.yaml b/packaging/nfpm/nfpm.yaml
+index c69b7cc..8c3cd4d 100644
+--- a/packaging/nfpm/nfpm.yaml
++++ b/packaging/nfpm/nfpm.yaml
+@@ -37,6 +37,8 @@ contents:
+     dst: /usr/share/applications/org.mechanix.settings.BluetoothSend.desktop
+   - src: ./org.mechanix.settings.BluetoothSend.service
+     dst: /usr/share/dbus-1/services/org.mechanix.settings.BluetoothSend.service
++  - src: ./schema/org.mechanix.input.toml
++    dst: /usr/share/mxconfig/schemas/org.mechanix.input.toml
+   - src: ./packaging/mxconfig/org.mechanix.settings.toml
+     dst: /usr/share/mxconfig/manifests/org.mechanix.settings.toml
+   - src: ./assets/desktop_icon.png
+diff --git a/schema/org.mechanix.input.toml b/schema/org.mechanix.input.toml
+new file mode 100644
+index 0000000..6a9117a
+--- /dev/null
++++ b/schema/org.mechanix.input.toml
+@@ -0,0 +1,14 @@
++namespace = "org.mechanix.input"
++version = 1
++dir = "mechanix/input"
++
++[groups.gamepad]
++label = "Gamepad"
++order = 10
++
++[keys.gamepad.target]
++type = "enum"
++values = ["xbox-series", "xb360", "ds5"]
++default = "xbox-series"
++label = "Controller type"
++description = "The controller InputPlumber presents to apps. DualSense adds the gyro and a touchpad."
+diff --git a/test/features/controller/controller_repository_test.dart b/test/features/controller/controller_repository_test.dart
+new file mode 100644
+index 0000000..82412b3
+--- /dev/null
++++ b/test/features/controller/controller_repository_test.dart
+@@ -0,0 +1,44 @@
++import 'dart:io';
++
++import 'package:dbus/dbus.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:mechanix_settings/features/controller/data/repositories/controller_repository_impl.dart';
++import 'package:mechanix_settings/features/controller/data/services/inputplumber_service.dart';
++import 'package:mechanix_settings/generated/input.dart';
++import 'package:mxconfig_dart/testing.dart';
++
++import 'fake_inputplumber.dart';
++
++void main() {
++  group('ControllerRepositoryImpl', () {
++    test('saves the target and applies it', () async {
++      final dir = Directory.systemTemp.createTempSync('controller-repo');
++      addTearDown(() => dir.deleteSync(recursive: true));
++      await useUserDir(dir.path);
++      final settings = await InputSettings.open();
++
++      final bus = DBusServer();
++      final address = await bus.listenAddress(
++        DBusAddress.unix(dir: Directory.systemTemp),
++      );
++      addTearDown(bus.close);
++      final server = DBusClient(address);
++      addTearDown(server.close);
++      await server.requestName(InputPlumberService.busName);
++      final device = FakeComposite('CompositeDevice0');
++      await server.registerObject(device);
++
++      final repo = ControllerRepositoryImpl(
++        inputPlumber: InputPlumberService(client: DBusClient(address)),
++        openSettings: () async => settings,
++      );
++      addTearDown(repo.close);
++
++      expect(await repo.isAvailable(), isTrue);
++      expect(await repo.getTarget(), GamepadTarget.xboxSeries);
++      await repo.setTarget(GamepadTarget.ds5);
++      expect(settings.gamepad.target, GamepadTarget.ds5);
++      expect(device.sets.single.first, 'ds5');
++    });
++  });
++}
+diff --git a/test/features/controller/controller_test.dart b/test/features/controller/controller_test.dart
+new file mode 100644
+index 0000000..4fbf693
+--- /dev/null
++++ b/test/features/controller/controller_test.dart
+@@ -0,0 +1,137 @@
++import 'dart:async';
++import 'dart:io';
++
++import 'package:bloc_test/bloc_test.dart';
++import 'package:dbus/dbus.dart';
++import 'package:flutter/material.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:mechanix_settings/core/exceptions/controller_exceptions.dart';
++import 'package:mechanix_settings/features/controller/blocs/controller_bloc.dart';
++import 'package:mechanix_settings/features/controller/data/repositories/controller_repository.dart';
++import 'package:mechanix_settings/features/controller/data/services/inputplumber_service.dart';
++import 'package:mechanix_settings/features/controller/presentation/screens/controller_screen.dart';
++import 'package:mechanix_settings/generated/input.dart';
++import 'package:mechanix_settings/l10n/app_localizations.dart';
++import 'package:mocktail/mocktail.dart';
++
++import 'fake_inputplumber.dart';
++
++class MockControllerRepository extends Mock implements ControllerRepository {}
++
++class MockControllerBloc extends MockBloc<ControllerEvent, ControllerState>
++    implements ControllerBloc {}
++
++void main() {
++  group('InputPlumberService', () {
++    late DBusAddress address;
++    late DBusClient server;
++
++    setUp(() async {
++      final bus = DBusServer();
++      address = await bus.listenAddress(
++        DBusAddress.unix(dir: Directory.systemTemp),
++      );
++      addTearDown(bus.close);
++      server = DBusClient(address);
++      addTearDown(server.close);
++    });
++
++    test('presents the target on every composite device', () async {
++      await server.requestName(InputPlumberService.busName);
++      final a = FakeComposite('CompositeDevice0');
++      await server.registerObject(a);
++      final service = InputPlumberService(client: DBusClient(address));
++      addTearDown(service.close);
++
++      expect(await service.compositeDevices(), hasLength(1));
++      await service.apply(GamepadTarget.ds5);
++      await service.apply(GamepadTarget.xboxSeries);
++      expect(a.sets, [
++        ['ds5', 'keyboard', 'mouse'],
++        ['xbox-series', 'keyboard', 'mouse', 'touchpad'],
++      ]);
++    });
++
++    test('finds nothing without InputPlumber', () async {
++      final service = InputPlumberService(client: DBusClient(address));
++      addTearDown(service.close);
++      expect(await service.compositeDevices(), isEmpty);
++    });
++  });
++
++  group('ControllerBloc', () {
++    late MockControllerRepository repo;
++    late StreamController<GamepadTarget> changes;
++
++    setUp(() {
++      repo = MockControllerRepository();
++      changes = StreamController<GamepadTarget>.broadcast();
++      when(() => repo.isAvailable()).thenAnswer((_) async => true);
++      when(
++        () => repo.getTarget(),
++      ).thenAnswer((_) async => GamepadTarget.xboxSeries);
++      when(() => repo.targetChanges()).thenAnswer((_) => changes.stream);
++    });
++    tearDown(() => changes.close());
++
++    blocTest<ControllerBloc, ControllerState>(
++      'loads the saved target',
++      build: () => ControllerBloc(repo),
++      act: (b) => b.add(const ControllerStarted()),
++      expect: () => [const ControllerState(available: true)],
++    );
++
++    blocTest<ControllerBloc, ControllerState>(
++      'stays unavailable without InputPlumber',
++      build: () {
++        when(() => repo.isAvailable()).thenAnswer((_) async => false);
++        return ControllerBloc(repo);
++      },
++      act: (b) => b.add(const ControllerStarted()),
++      expect: () => <ControllerState>[],
++    );
++
++    blocTest<ControllerBloc, ControllerState>(
++      'a failed change goes back and says so',
++      build: () {
++        when(
++          () => repo.setTarget(GamepadTarget.ds5),
++        ).thenThrow(const SetControllerTargetException());
++        return ControllerBloc(repo);
++      },
++      seed: () => const ControllerState(available: true),
++      act: (b) => b.add(const ControllerTargetSelected(GamepadTarget.ds5)),
++      expect: () => [
++        const ControllerState(available: true, target: GamepadTarget.ds5),
++        const ControllerState(available: true, failed: true),
++      ],
++    );
++  });
++
++  testWidgets('the screen lists every type and selects one', (tester) async {
++    final bloc = MockControllerBloc();
++    when(() => bloc.state).thenReturn(const ControllerState(available: true));
++    await tester.pumpWidget(
++      MaterialApp(
++        localizationsDelegates: AppLocalizations.localizationsDelegates,
++        supportedLocales: AppLocalizations.supportedLocales,
++        home: BlocProvider<ControllerBloc>.value(
++          value: bloc,
++          child: const ControllerScreen(),
++        ),
++      ),
++    );
++    await tester.pumpAndSettle();
++    final l10n = AppLocalizations.of(
++      tester.element(find.byType(ControllerScreen)),
++    )!;
++    for (final t in GamepadTarget.values) {
++      expect(find.text(ControllerScreen.labels(l10n, t).$1), findsOneWidget);
++    }
++    await tester.tap(find.text(l10n.controllerDs5));
++    verify(
++      () => bloc.add(const ControllerTargetSelected(GamepadTarget.ds5)),
++    ).called(1);
++  });
++}
+diff --git a/test/features/controller/fake_inputplumber.dart b/test/features/controller/fake_inputplumber.dart
+new file mode 100644
+index 0000000..5b26e69
+--- /dev/null
++++ b/test/features/controller/fake_inputplumber.dart
+@@ -0,0 +1,20 @@
++import 'package:dbus/dbus.dart';
++import 'package:mechanix_settings/features/controller/data/services/inputplumber_service.dart';
++
++/// An InputPlumber composite device that records the targets it is given.
++class FakeComposite extends DBusObject {
++  FakeComposite(String name)
++    : super(DBusObjectPath('${InputPlumberService.rootPath}/$name'));
++
++  final sets = <List<String>>[];
++
++  @override
++  Future<DBusMethodResponse> handleMethodCall(DBusMethodCall call) async {
++    if (call.interface == InputPlumberService.compositeIface &&
++        call.name == 'SetTargetDevices') {
++      sets.add(call.values.first.asStringArray().toList());
++      return DBusMethodSuccessResponse();
++    }
++    return DBusMethodErrorResponse.unknownMethod();
++  }
++}

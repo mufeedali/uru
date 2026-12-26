@@ -20,7 +20,7 @@ exit 1
 
 
 class GamepadTargetTest(unittest.TestCase):
-    def run_script(self, mode, *, conf=None, controller_type="deck-uhid", gamemode=False, composite=True):
+    def run_script(self, mode, *, saved=None, controller_type="deck-uhid", gamemode=False, composite=True):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             bin_dir = root / "bin"
@@ -30,6 +30,10 @@ class GamepadTargetTest(unittest.TestCase):
                 "systemctl": f"#!/bin/sh\nexit {0 if gamemode else 3}\n",
                 "sleep": "#!/bin/sh\nexit 0\n",
                 "controller-type": f"#!/bin/sh\necho {controller_type}\n",
+                # mxconfig dump's output, with the user's choice when there is one.
+                "mxconfig": "#!/bin/sh\necho 'org.mechanix.input \u2014 app class, schema v1'\necho values:\n"
+                + (f"echo '  gamepad.target = \"{saved}\"    [user /home/u/.config/mechanix/input/config.toml]'\n"
+                   if saved else "echo '  gamepad.target = \"xbox-series\"    [schema]'\n"),
             }
             for name, body in fakes.items():
                 (bin_dir / name).write_text(body)
@@ -39,11 +43,8 @@ class GamepadTargetTest(unittest.TestCase):
                 **os.environ,
                 "PATH": f"{bin_dir}:{os.environ['PATH']}",
                 "BUSCTL_LOG": str(log),
-                "URU_GAMEPAD_CONF": str(root / "gamepad.conf"),
                 "URU_CONTROLLER_TYPE": str(bin_dir / "controller-type"),
             }
-            if conf is not None:
-                (root / "gamepad.conf").write_text(conf)
             if not composite:
                 env["NO_COMPOSITE"] = "1"
             proc = subprocess.run(["bash", str(SCRIPT), mode], env=env, capture_output=True, text=True)
@@ -60,13 +61,13 @@ class GamepadTargetTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assert_target(calls, "as 4 xbox-series keyboard mouse touchpad")
 
-    def test_desktop_gyro_mode_from_conf(self):
-        rc, calls = self.run_script("desktop", conf="desktop_target=ds5\n")
+    def test_desktop_uses_the_users_choice(self):
+        rc, calls = self.run_script("desktop", saved="ds5")
         self.assertEqual(rc, 0)
         self.assert_target(calls, "as 3 ds5 keyboard mouse")
 
     def test_unknown_desktop_target_falls_back(self):
-        rc, calls = self.run_script("desktop", conf="desktop_target=deck-uhid\n")
+        rc, calls = self.run_script("desktop", saved="deck-uhid")
         self.assertEqual(rc, 0)
         self.assert_target(calls, "as 4 xbox-series keyboard mouse touchpad")
 
