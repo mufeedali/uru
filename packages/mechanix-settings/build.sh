@@ -43,8 +43,11 @@ flutter-elinux pub get --enforce-lockfile
 flutter-elinux test --no-pub test/features/lighting
 flutter-elinux build elinux --release
 
-bundle=$(ls -d build/elinux/arm64/release/bundle build/elinux/aarch64/release/bundle 2>/dev/null | head -1)
-[[ -x "${bundle}/mechanix_settings" ]] || { echo "ERROR: no bundle built" >&2; exit 1; }
+bundle=
+for dir in build/elinux/arm64/release/bundle build/elinux/aarch64/release/bundle; do
+    [[ -x "${dir}/mechanix_settings" ]] && { bundle=${dir}; break; }
+done
+[[ -n "${bundle}" ]] || { echo "ERROR: no bundle built" >&2; exit 1; }
 rm -rf stage && mkdir stage && cp -a "${bundle}" stage/bundle
 
 version=$(sed -n 's/^version:[[:space:]]*\([^+[:space:]]*\).*/\1/p' pubspec.yaml)
