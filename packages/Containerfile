@@ -195,3 +195,21 @@ RUN bash /build/packages/usb-signaller/build.sh
 
 FROM scratch AS usb-signaller
 COPY --from=usb-signaller-build /work/out/ /
+
+# libssc (Armada's recipe at the Armada pin, with uru/patches added)
+FROM ${BASE_IMAGE} AS libssc-build
+COPY lib /build/packages/lib
+COPY libssc /build/packages/libssc
+RUN bash /build/packages/libssc/build.sh
+
+FROM scratch AS libssc
+COPY --from=libssc-build /work/out/ /rpms/
+
+# iio-sensor-proxy (Fedora's spec on upstream 3.9, with libssc and patches/)
+FROM ${BASE_IMAGE} AS iio-sensor-proxy-build
+COPY --from=libssc-build /work/out/ /libssc/
+COPY iio-sensor-proxy /build/packages/iio-sensor-proxy
+RUN bash /build/packages/iio-sensor-proxy/build.sh
+
+FROM scratch AS iio-sensor-proxy
+COPY --from=iio-sensor-proxy-build /work/out/ /

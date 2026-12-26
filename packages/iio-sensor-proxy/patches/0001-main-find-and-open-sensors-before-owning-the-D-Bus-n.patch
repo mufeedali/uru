@@ -1,0 +1,130 @@
+From 9a76f05315cd792ce16376a7f46cf8eac4fba3c0 Mon Sep 17 00:00:00 2001
+From: Mufeed Ali <me@mufeed.dev>
+Date: Mon, 26 Oct 2026 01:35:31 +0530
+Subject: [PATCH] main: find and open sensors before owning the D-Bus name
+
+Discovery and opening ran from the name-acquired handler, so clients
+could reach the service before it knew its sensors. With SSC sensors
+(libssc) both talk to the DSP, long enough for that to matter:
+
+- a client that claimed the accelerometer during discovery was counted,
+  but the sensor was opened afterwards without being started, so it
+  never sent readings; a claim during opening hit
+  driver_set_polling: assertion 'sensor_device' failed;
+- a client that only read HasAccelerometer got false, and the change to
+  true is only signalled to claiming clients.
+
+Find and open the sensors first, and take the name only once there are
+some.
+---
+ src/iio-sensor-proxy.c | 55 ++++++++++++++++++++++--------------------
+ 1 file changed, 29 insertions(+), 26 deletions(-)
+
+diff --git a/src/iio-sensor-proxy.c b/src/iio-sensor-proxy.c
+index 9c7e8cd..831ea03 100644
+--- a/src/iio-sensor-proxy.c
++++ b/src/iio-sensor-proxy.c
+@@ -122,6 +122,16 @@ driver_type_exists (SensorData *data,
+ 	return (DRIVER_FOR_TYPE(driver_type) != NULL);
+ }
+ 
++static const gchar * const subsystems[] = {
++	"iio",
++	"input",
++	"platform",
++#ifdef HAS_LIBSSC
++	"misc",
++#endif
++	NULL
++};
++
+ static gboolean
+ find_sensors (GUdevClient *client,
+ 	      SensorData  *data)
+@@ -712,15 +722,6 @@ bus_acquired_handler (GDBusConnection *connection,
+ 		      gpointer         user_data)
+ {
+ 	SensorData *data = user_data;
+-	const gchar * const subsystems[] = {
+-		"iio",
+-		"input",
+-		"platform",
+-#ifdef HAS_LIBSSC
+-		"misc",
+-#endif
+-		NULL
+-    };
+ 	guint i;
+ 
+ 	g_dbus_connection_register_object (connection,
+@@ -740,8 +741,6 @@ bus_acquired_handler (GDBusConnection *connection,
+ 					   NULL);
+ 
+ 	/* Initialize DBus clients hash table before DBus is fully exposed */
+-	data->client = g_udev_client_new (subsystems);
+-
+ 	for (guint i = 0; i < NUM_SENSOR_TYPES; i++)
+ 		data->clients[i] = create_clients_hash_table ();
+ 
+@@ -754,14 +753,19 @@ name_acquired_handler (GDBusConnection *connection,
+ 		       gpointer         user_data)
+ {
+ 	SensorData *data = user_data;
+-	guint i;
+-
+-	if (!find_sensors (data->client, data))
+-		goto bail;
+ 
+ 	g_signal_connect (G_OBJECT (data->client), "uevent",
+ 			  G_CALLBACK (sensor_changes), data);
+ 
++	send_dbus_event (data, PROP_ALL);
++	send_dbus_event (data, PROP_ALL_COMPASS);
++}
++
++static gboolean
++open_sensors (SensorData *data)
++{
++	guint i;
++
+ 	for (i = 0; i < NUM_SENSOR_TYPES; i++) {
+ 		SensorDevice *sensor_device;
+ 
+@@ -781,17 +785,7 @@ name_acquired_handler (GDBusConnection *connection,
+ 		DEVICE_FOR_TYPE(i) = sensor_device;
+ 	}
+ 
+-	if (!any_sensors_left (data))
+-		goto bail;
+-
+-	send_dbus_event (data, PROP_ALL);
+-	send_dbus_event (data, PROP_ALL_COMPASS);
+-	return;
+-
+-bail:
+-	data->ret = 0;
+-	g_message ("No sensors or missing kernel drivers for the sensors. Exiting");
+-	g_main_loop_quit (data->loop);
++	return any_sensors_left (data);
+ }
+ 
+ static gboolean
+@@ -1170,6 +1164,15 @@ int main (int argc, char **argv)
+ 	data->previous_tilt = TILT_UNDEFINED;
+ 	data->uses_lux = TRUE;
+ 
++	/* Find and open the sensors before taking the name: for SSC sensors both
++	 * talk to the DSP, and clients reaching the name meanwhile would miss them. */
++	data->client = g_udev_client_new (subsystems);
++	if (!find_sensors (data->client, data) || !open_sensors (data)) {
++		g_message ("No sensors or missing kernel drivers for the sensors. Exiting");
++		free_sensor_data (data);
++		return 0;
++	}
++
+ 	/* Set up D-Bus */
+ 	setup_dbus (data, replace);
+ 
+-- 
+2.56.0
+

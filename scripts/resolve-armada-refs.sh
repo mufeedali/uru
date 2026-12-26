@@ -39,7 +39,6 @@ armada_pkgs=(
     gamescope-session-steam
     protontricks
     inputplumber
-    libssc
     hexagonrpc
     fastrpc
     networkmanager

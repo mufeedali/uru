@@ -1,0 +1,3 @@
+# iio-sensor-proxy only takes the sensor core's light and compass by default; the RP6's
+# accelerometer is there too (rotation).
+SUBSYSTEM=="misc", KERNEL=="fastrpc-adsp*", ENV{IIO_SENSOR_PROXY_TYPE}+="ssc-accel"

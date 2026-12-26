@@ -1,0 +1,40 @@
+#!/usr/bin/python3 -I
+"""Wait until the ADSP's sensor core (QRTR service 400) is up, so iio-sensor-proxy finds its sensors.
+
+Usage: uru-ssc-wait [SECONDS]  (default 60). Exits 1 if it never comes up.
+"""
+import socket
+import struct
+import sys
+import time
+
+QRTR_PORT_CTRL = 0xFFFFFFFE
+QRTR_TYPE_NEW_SERVER = 4
+QRTR_TYPE_NEW_LOOKUP = 10
+SNS_CLIENT_SVC = 400
+
+
+def ssc_up():
+    with socket.socket(socket.AF_QIPCRTR, socket.SOCK_DGRAM) as s:
+        s.settimeout(1)
+        node, _ = s.getsockname()
+        s.sendto(struct.pack("<5I", QRTR_TYPE_NEW_LOOKUP, 0, 0, 0, 0), (node, QRTR_PORT_CTRL))
+        while True:
+            cmd, service, _, snode, sport = struct.unpack("<5I", s.recv(64)[:20])
+            # The lookup's replies end with an empty NEW_SERVER.
+            if cmd != QRTR_TYPE_NEW_SERVER or (service, snode, sport) == (0, 0, 0):
+                return False
+            if service == SNS_CLIENT_SVC:
+                return True
+
+
+deadline = time.monotonic() + (float(sys.argv[1]) if len(sys.argv) > 1 else 60)
+while True:
+    try:
+        if ssc_up():
+            break
+    except OSError:
+        pass  # QRTR not ready yet
+    if time.monotonic() > deadline:
+        sys.exit("uru-ssc-wait: sensor core did not come up")
+    time.sleep(0.5)
