@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Mufeed Ali <me@mufeed.dev>
 Date: Sat, 26 Dec 2026 00:16:01 +0530
-Subject: [PATCH 2/2] chore: resolve the lockfile with Flutter 3.47.1
+Subject: [PATCH 2/3] chore: resolve the lockfile with Flutter 3.47.1
 
 flutter_test in 3.47.1 pins test 1.31.1, test_api 0.7.12 and test_core 0.6.18; the
 lockfile had newer ones (and an unused listen), so pub get --enforce-lockfile failed.

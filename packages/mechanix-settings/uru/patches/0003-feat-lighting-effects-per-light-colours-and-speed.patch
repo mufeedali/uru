@@ -1,0 +1,1538 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mufeed Ali <me@mufeed.dev>
+Date: Sat, 26 Dec 2026 13:29:51 +0530
+Subject: [PATCH 3/3] feat(lighting): effects, per-light colours and speed
+
+The Lighting page follows uru-leds' effects: an Effect row opens the list (solid, per light,
+gradient, breathing, colour shift, wave, rainbow), each with its colours; moving effects get a
+speed slider and a note on battery. Per light shows the stick's lights as a ring, placed where
+they sit, to pick each one's colour. Brightness and effect are sent separately, latest value only.
+---
+ .../lighting/blocs/lighting_bloc.dart         |  36 ++--
+ .../lighting/blocs/lighting_event.dart        |  23 ++-
+ .../lighting/data/models/lighting.dart        |  84 ++++++---
+ .../lighting/data/models/lighting_effect.dart | 170 ++++++++++++++++++
+ .../repositories/lighting_repository.dart     |   7 +-
+ .../lighting_repository_impl.dart             |  30 ++--
+ .../data/services/lighting_service.dart       |  11 +-
+ .../presentation/screens/lighting_screen.dart | 160 +++++++++++++++--
+ .../widgets/lighting_effect_sheet.dart        |  86 +++++++++
+ .../presentation/widgets/lighting_ring.dart   | 102 +++++++++++
+ lib/l10n/app_en.arb                           |  28 +++
+ lib/l10n/app_localizations.dart               | 132 ++++++++++++++
+ lib/l10n/app_localizations_en.dart            |  72 ++++++++
+ .../lighting/blocs/lighting_bloc_test.dart    |  70 ++++++--
+ .../features/lighting/data/lighting_test.dart | 106 +++++++++--
+ 15 files changed, 1008 insertions(+), 109 deletions(-)
+ create mode 100644 lib/features/lighting/data/models/lighting_effect.dart
+ create mode 100644 lib/features/lighting/presentation/widgets/lighting_effect_sheet.dart
+ create mode 100644 lib/features/lighting/presentation/widgets/lighting_ring.dart
+
+diff --git a/lib/features/lighting/blocs/lighting_bloc.dart b/lib/features/lighting/blocs/lighting_bloc.dart
+index 1aedf2f..799cd6c 100644
+--- a/lib/features/lighting/blocs/lighting_bloc.dart
++++ b/lib/features/lighting/blocs/lighting_bloc.dart
+@@ -40,7 +40,8 @@ class LightingBloc extends Bloc<LightingEvent, LightingState> {
+         () => _repository.setFollowDisplay(e.follow),
+       ),
+     );
+-    on<LightingZoneChanged>(_onZoneChanged);
++    on<LightingEffectChanged>(_onEffectChanged);
++    on<LightingBrightnessChanged>(_onBrightnessChanged);
+   }
+ 
+   Future<void> _onStarted(
+@@ -86,21 +87,32 @@ class LightingBloc extends Bloc<LightingEvent, LightingState> {
+     }
+   }
+ 
+-  Future<void> _onZoneChanged(
+-    LightingZoneChanged event,
++  Future<void> _onEffectChanged(
++    LightingEffectChanged event,
+     Emitter<LightingState> emit,
+   ) {
+-    final next = state.settings.withZone(
+-      event.zone,
+-      color: event.color,
+-      brightness: event.brightness,
++    if (!state.settings.zones.any((z) => z.id == event.zone)) {
++      return Future.value();
++    }
++    return _update(
++      emit,
++      state.settings.withZone(event.zone, effect: event.effect),
++      () => _repository.setEffect(event.zone, event.effect),
+     );
+-    final zone = next.zones.where((z) => z.id == event.zone).firstOrNull;
+-    if (zone == null) return Future.value();
++  }
++
++  Future<void> _onBrightnessChanged(
++    LightingBrightnessChanged event,
++    Emitter<LightingState> emit,
++  ) {
++    if (!state.settings.zones.any((z) => z.id == event.zone)) {
++      return Future.value();
++    }
++    final brightness = event.brightness.clamp(0, 255);
+     return _update(
+       emit,
+-      next,
+-      () => _repository.setZone(zone.id, zone.color, zone.brightness),
++      state.settings.withZone(event.zone, brightness: brightness),
++      () => _repository.setBrightness(event.zone, brightness),
+     );
+   }
+ 
+@@ -139,7 +151,7 @@ class LightingBloc extends Bloc<LightingEvent, LightingState> {
+       linked: true,
+       zones: [
+         for (final zone in settings.zones)
+-          zone.copyWith(color: first.color, brightness: first.brightness),
++          zone.copyWith(effect: first.effect, brightness: first.brightness),
+       ],
+     );
+   }
+diff --git a/lib/features/lighting/blocs/lighting_event.dart b/lib/features/lighting/blocs/lighting_event.dart
+index 4e3456c..a7f48f0 100644
+--- a/lib/features/lighting/blocs/lighting_event.dart
++++ b/lib/features/lighting/blocs/lighting_event.dart
+@@ -1,4 +1,5 @@
+ import 'package:equatable/equatable.dart';
++import 'package:mechanix_settings/features/lighting/data/models/lighting_effect.dart';
+ 
+ abstract class LightingEvent extends Equatable {
+   const LightingEvent();
+@@ -44,14 +45,24 @@ class LightingFollowDisplayChanged extends LightingEvent {
+   List<Object?> get props => [follow];
+ }
+ 
+-/// A zone's colour (0xRRGGBB) and/or brightness (0-255).
+-class LightingZoneChanged extends LightingEvent {
++/// A zone's effect (every zone's while linked).
++class LightingEffectChanged extends LightingEvent {
+   final String zone;
+-  final int? color;
+-  final int? brightness;
++  final LightingEffect effect;
+ 
+-  const LightingZoneChanged(this.zone, {this.color, this.brightness});
++  const LightingEffectChanged(this.zone, this.effect);
+ 
+   @override
+-  List<Object?> get props => [zone, color, brightness];
++  List<Object?> get props => [zone, effect];
++}
++
++/// A zone's brightness, 0-255 (every zone's while linked).
++class LightingBrightnessChanged extends LightingEvent {
++  final String zone;
++  final int brightness;
++
++  const LightingBrightnessChanged(this.zone, this.brightness);
++
++  @override
++  List<Object?> get props => [zone, brightness];
+ }
+diff --git a/lib/features/lighting/data/models/lighting.dart b/lib/features/lighting/data/models/lighting.dart
+index 32057e3..03192b7 100644
+--- a/lib/features/lighting/data/models/lighting.dart
++++ b/lib/features/lighting/data/models/lighting.dart
+@@ -1,5 +1,6 @@
+ import 'package:dbus/dbus.dart';
+ import 'package:equatable/equatable.dart';
++import 'package:mechanix_settings/features/lighting/data/models/lighting_effect.dart';
+ 
+ enum LightingStatus { initial, loading, loaded, unavailable, error }
+ 
+@@ -10,28 +11,36 @@ class LightingZone extends Equatable {
+   final String id;
+   final String label;
+ 
+-  /// 0xRRGGBB.
+-  final int color;
+-
+   /// 0-255.
+   final int brightness;
++  final LightingEffect effect;
++
++  /// Where each segment sits, 0.0-1.0 clockwise from the top, in the order effects list
++  /// colours.
++  final List<double> segments;
+ 
+   const LightingZone({
+     required this.id,
+     required this.label,
+-    required this.color,
+     required this.brightness,
++    required this.effect,
++    this.segments = const [0.0],
+   });
+ 
+-  LightingZone copyWith({int? color, int? brightness}) => LightingZone(
+-    id: id,
+-    label: label,
+-    color: color ?? this.color,
+-    brightness: brightness ?? this.brightness,
+-  );
++  /// The colour that stands for the zone.
++  int get color => effect.primary;
++
++  LightingZone copyWith({int? brightness, LightingEffect? effect}) =>
++      LightingZone(
++        id: id,
++        label: label,
++        brightness: brightness ?? this.brightness,
++        effect: effect ?? this.effect,
++        segments: segments,
++      );
+ 
+   @override
+-  List<Object?> get props => [id, label, color, brightness];
++  List<Object?> get props => [id, label, brightness, effect, segments];
+ }
+ 
+ /// The LED service's state, as `dev.mufeed.Uru.Leds1` reports it.
+@@ -62,6 +71,26 @@ class LightingSettings extends Equatable {
+       return value is DBusBoolean ? value.value : fallback;
+     }
+ 
++    final effects = <String, String>{};
++    final rawEffects = properties['Effects'];
++    if (rawEffects is DBusDict) {
++      rawEffects.children.forEach((k, v) {
++        if (k is DBusString && v is DBusString) effects[k.value] = v.value;
++      });
++    }
++    final positions = <String, List<double>>{};
++    final rawPositions = properties['SegmentPositions'];
++    if (rawPositions is DBusDict) {
++      rawPositions.children.forEach((k, v) {
++        if (k is DBusString && v is DBusArray) {
++          positions[k.value] = [
++            for (final d in v.children)
++              if (d is DBusDouble) d.value,
++          ];
++        }
++      });
++    }
++
+     final zones = <LightingZone>[];
+     final raw = properties['Zones'];
+     if (raw is DBusArray) {
+@@ -72,12 +101,20 @@ class LightingSettings extends Equatable {
+             label is DBusString &&
+             color is DBusUint32 &&
+             brightness is DBusByte) {
++          final json = effects[id.value];
++          final segments = positions[id.value];
+           zones.add(
+             LightingZone(
+               id: id.value,
+               label: label.value,
+-              color: color.value & 0xFFFFFF,
+               brightness: brightness.value,
++              // A service without effects reports only the colour.
++              effect: json != null
++                  ? LightingEffect.fromJson(json)
++                  : LightingEffect.solid(color.value),
++              segments: segments == null || segments.isEmpty
++                  ? const [0.0]
++                  : segments,
+             ),
+           );
+         }
+@@ -107,16 +144,19 @@ class LightingSettings extends Equatable {
+   );
+ 
+   /// The zone, with the change applied; while linked, every zone takes it (as the service does).
+-  LightingSettings withZone(String id, {int? color, int? brightness}) =>
+-      copyWith(
+-        zones: [
+-          for (final zone in zones)
+-            if (linked || zone.id == id)
+-              zone.copyWith(color: color, brightness: brightness)
+-            else
+-              zone,
+-        ],
+-      );
++  LightingSettings withZone(
++    String id, {
++    int? brightness,
++    LightingEffect? effect,
++  }) => copyWith(
++    zones: [
++      for (final zone in zones)
++        if (linked || zone.id == id)
++          zone.copyWith(brightness: brightness, effect: effect)
++        else
++          zone,
++    ],
++  );
+ 
+   @override
+   List<Object?> get props => [available, enabled, linked, followDisplay, zones];
+diff --git a/lib/features/lighting/data/models/lighting_effect.dart b/lib/features/lighting/data/models/lighting_effect.dart
+new file mode 100644
+index 0000000..a1cacdc
+--- /dev/null
++++ b/lib/features/lighting/data/models/lighting_effect.dart
+@@ -0,0 +1,170 @@
++import 'dart:convert';
++import 'dart:math' as math;
++
++import 'package:equatable/equatable.dart';
++
++/// The effects the LED service knows (`kind` in its JSON).
++enum LightingEffectKind {
++  solid,
++  segments,
++  gradient,
++  breathing,
++  shift,
++  wave,
++  rainbow,
++  custom;
++
++  /// Effects that change over time; they cost a little battery while the lights are on.
++  bool get isAnimated => switch (this) {
++    breathing || shift || wave || rainbow || custom => true,
++    solid || segments || gradient => false,
++  };
++
++  /// How many colours the effect's editor offers.
++  int get colorCount => switch (this) {
++    solid || breathing => 1,
++    gradient || shift || wave => 2,
++    rainbow || custom => 0,
++    segments => -1, // one per segment
++  };
++
++  /// Effects the page can edit (custom animations come from `uru-leds effect` or other tools).
++  static const editable = [
++    solid,
++    segments,
++    gradient,
++    breathing,
++    shift,
++    wave,
++    rainbow,
++  ];
++}
++
++/// One zone's effect, as the LED service's JSON (`{"kind": ..., ...}`). Unknown fields, such
++/// as a custom animation's frames, are kept as they are.
++class LightingEffect extends Equatable {
++  final LightingEffectKind kind;
++
++  /// 0xRRGGBB values: one for solid and breathing, the list otherwise.
++  final List<int> colors;
++
++  /// Milliseconds per cycle for animated effects.
++  final int periodMs;
++  final Map<String, Object?> _raw;
++
++  static const int minPeriodMs = 250;
++  static const int maxPeriodMs = 60000;
++  static const int defaultPeriodMs = 3000;
++
++  const LightingEffect._(this.kind, this.colors, this.periodMs, this._raw);
++
++  factory LightingEffect.solid(int color) => LightingEffect._(
++    LightingEffectKind.solid,
++    [color & 0xFFFFFF],
++    defaultPeriodMs,
++    const {},
++  );
++
++  /// Parses the service's JSON; anything unreadable becomes white.
++  factory LightingEffect.fromJson(String json) {
++    try {
++      final map = jsonDecode(json) as Map<String, Object?>;
++      final kind = LightingEffectKind.values.byName(map['kind'] as String);
++      int hex(Object? v) => int.parse(v as String, radix: 16) & 0xFFFFFF;
++      final colors = <int>[
++        if (map['color'] != null) hex(map['color']),
++        for (final c in (map['colors'] as List<Object?>?) ?? const []) hex(c),
++        if (kind == LightingEffectKind.custom)
++          for (final f in (map['frames'] as List<Object?>?) ?? const [])
++            for (final c
++                in ((f as Map<String, Object?>)['colors'] as List<Object?>?) ??
++                    const [])
++              hex(c),
++      ];
++      final period = (map['period_ms'] as num?)?.toInt() ?? defaultPeriodMs;
++      return LightingEffect._(kind, colors, period, map);
++    } catch (_) {
++      return LightingEffect.solid(0xFFFFFF);
++    }
++  }
++
++  /// The colour that stands for the effect (the first one), white if none.
++  int get primary => colors.isEmpty ? 0xFFFFFF : colors.first;
++
++  String toJson() {
++    String hex(int c) =>
++        (c & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase();
++    return jsonEncode(switch (kind) {
++      LightingEffectKind.solid => {'kind': 'solid', 'color': hex(primary)},
++      LightingEffectKind.breathing => {
++        'kind': 'breathing',
++        'color': hex(primary),
++        'period_ms': periodMs,
++      },
++      LightingEffectKind.segments || LightingEffectKind.gradient => {
++        'kind': kind.name,
++        'colors': colors.map(hex).toList(),
++      },
++      LightingEffectKind.shift || LightingEffectKind.wave => {
++        'kind': kind.name,
++        'colors': colors.map(hex).toList(),
++        'period_ms': periodMs,
++      },
++      LightingEffectKind.rainbow => {'kind': 'rainbow', 'period_ms': periodMs},
++      LightingEffectKind.custom => _raw,
++    });
++  }
++
++  /// This effect as `kind`, keeping the colours and speed that carry over.
++  LightingEffect asKind(LightingEffectKind kind, {required int segments}) {
++    final first = primary;
++    final second = colors.length > 1 ? colors[1] : complement(first);
++    final list = switch (kind.colorCount) {
++      1 => [first],
++      2 => [first, second],
++      -1 => List.generate(
++        math.max(segments, 1),
++        (i) => i < colors.length ? colors[i] : first,
++      ),
++      _ => <int>[],
++    };
++    return LightingEffect._(kind, list, periodMs, const {});
++  }
++
++  LightingEffect withColor(int index, int color) {
++    final list = [...colors];
++    while (list.length <= index) {
++      list.add(primary);
++    }
++    list[index] = color & 0xFFFFFF;
++    return LightingEffect._(kind, list, periodMs, _raw);
++  }
++
++  LightingEffect withPeriod(int ms) =>
++      LightingEffect._(kind, colors, ms.clamp(minPeriodMs, maxPeriodMs), _raw);
++
++  /// Slow (0.0) to fast (1.0) as a cycle length: 8 s down to 0.5 s, even steps in perceived speed.
++  static int periodForSpeed(double speed) =>
++      (8000 * math.pow(500 / 8000, speed.clamp(0.0, 1.0))).round();
++
++  static double speedForPeriod(int ms) =>
++      (math.log(ms.clamp(500, 8000) / 8000) / math.log(500 / 8000)).clamp(
++        0.0,
++        1.0,
++      );
++
++  /// A colour across the hue wheel from `c`, for a second colour nobody picked yet.
++  static int complement(int c) {
++    final r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
++    // Greys have no hue: pick a bright one.
++    if (r == g && g == b) {
++      return 0xFF00C0;
++    }
++    final hi = math.max(r, math.max(g, b)), lo = math.min(r, math.min(g, b));
++    int flip(int v) => hi + lo - v;
++    return (flip(r) << 16) | (flip(g) << 8) | flip(b);
++  }
++
++  @override
++  List<Object?> get props => [kind, colors, periodMs, toJson()];
++}
+diff --git a/lib/features/lighting/data/repositories/lighting_repository.dart b/lib/features/lighting/data/repositories/lighting_repository.dart
+index e4d953e..a6bb318 100644
+--- a/lib/features/lighting/data/repositories/lighting_repository.dart
++++ b/lib/features/lighting/data/repositories/lighting_repository.dart
+@@ -1,4 +1,5 @@
+ import 'package:mechanix_settings/features/lighting/data/models/lighting.dart';
++import 'package:mechanix_settings/features/lighting/data/models/lighting_effect.dart';
+ 
+ abstract class LightingRepository {
+   /// Whether this device has lights at all.
+@@ -11,7 +12,9 @@ abstract class LightingRepository {
+   Future<void> setLinked(bool linked);
+   Future<void> setFollowDisplay(bool follow);
+ 
+-  /// Slider drags call this many times a second; only the latest value per zone is sent.
+-  Future<void> setZone(String id, int color, int brightness);
++  /// Slider and hue-bar drags call these many times a second; only the latest value per zone
++  /// is sent.
++  Future<void> setEffect(String id, LightingEffect effect);
++  Future<void> setBrightness(String id, int brightness);
+   Future<void> close();
+ }
+diff --git a/lib/features/lighting/data/repositories/lighting_repository_impl.dart b/lib/features/lighting/data/repositories/lighting_repository_impl.dart
+index 53fd71a..13aa417 100644
+--- a/lib/features/lighting/data/repositories/lighting_repository_impl.dart
++++ b/lib/features/lighting/data/repositories/lighting_repository_impl.dart
+@@ -4,14 +4,15 @@ import 'package:dbus/dbus.dart';
+ import 'package:mechanix_settings/core/exceptions/lighting_exceptions.dart';
+ import 'package:mechanix_settings/core/utils/app_logger.dart';
+ import 'package:mechanix_settings/features/lighting/data/models/lighting.dart';
++import 'package:mechanix_settings/features/lighting/data/models/lighting_effect.dart';
+ import 'package:mechanix_settings/features/lighting/data/services/lighting_service.dart';
+ import 'lighting_repository.dart';
+ 
+ class LightingRepositoryImpl implements LightingRepository {
+   final LightingService _service;
+ 
+-  /// The latest colour and brightness waiting to be sent, per zone.
+-  final Map<String, (int, int)> _pending = {};
++  /// The latest call waiting to be sent, per kind and zone (e.g. `effect:left`).
++  final Map<String, Future<void> Function()> _pending = {};
+   final Map<String, Future<void>> _sending = {};
+ 
+   LightingRepositoryImpl({LightingService? service})
+@@ -56,21 +57,28 @@ class LightingRepositoryImpl implements LightingRepository {
+       _guard(() => _service.setFollowDisplay(follow));
+ 
+   @override
+-  Future<void> setZone(String id, int color, int brightness) {
+-    _pending[id] = (color, brightness);
++  Future<void> setEffect(String id, LightingEffect effect) =>
++      _latest('effect:$id', () => _service.setEffect(id, effect.toJson()));
++
++  @override
++  Future<void> setBrightness(String id, int brightness) =>
++      _latest('brightness:$id', () => _service.setBrightness(id, brightness));
++
++  /// Sends [call] for [key] unless a newer one arrives first; one call per key is in flight.
++  Future<void> _latest(String key, Future<void> Function() call) {
++    _pending[key] = call;
+     // The callback must not return the removed future: whenComplete would wait on itself.
+-    return _sending[id] ??= _drain(id).whenComplete(() {
+-      _sending.remove(id);
++    return _sending[key] ??= _drain(key).whenComplete(() {
++      _sending.remove(key);
+     });
+   }
+ 
+-  /// Sends the zone's pending value, then whatever arrived meanwhile, until none is left.
+-  Future<void> _drain(String id) async {
++  /// Sends the key's pending call, then whatever arrived meanwhile, until none is left.
++  Future<void> _drain(String key) async {
+     while (true) {
+-      final next = _pending.remove(id);
++      final next = _pending.remove(key);
+       if (next == null) return;
+-      final (color, brightness) = next;
+-      await _guard(() => _service.setZone(id, color, brightness));
++      await _guard(next);
+     }
+   }
+ 
+diff --git a/lib/features/lighting/data/services/lighting_service.dart b/lib/features/lighting/data/services/lighting_service.dart
+index c68e65b..82a18e5 100644
+--- a/lib/features/lighting/data/services/lighting_service.dart
++++ b/lib/features/lighting/data/services/lighting_service.dart
+@@ -52,9 +52,14 @@ class LightingService {
+   Future<void> setFollowDisplay(bool follow) =>
+       _call('SetFollowDisplay', [DBusBoolean(follow)]);
+ 
+-  Future<void> setZone(String id, int color, int brightness) => _call(
+-    'SetZone',
+-    [DBusString(id), DBusUint32(color & 0xFFFFFF), DBusByte(brightness)],
++  /// The zone's effect, as the service's JSON (every zone's while linked).
++  Future<void> setEffect(String id, String effectJson) =>
++      _call('SetEffect', [DBusString(id), DBusString(effectJson)]);
++
++  /// The zone's brightness, 0-255 (every zone's while linked).
++  Future<void> setBrightness(String id, int brightness) => _call(
++    'SetBrightness',
++    [DBusString(id), DBusByte(brightness.clamp(0, 255))],
+   );
+ 
+   Future<void> _call(String method, List<DBusValue> args) => _remote.callMethod(
+diff --git a/lib/features/lighting/presentation/screens/lighting_screen.dart b/lib/features/lighting/presentation/screens/lighting_screen.dart
+index e573cc3..99a5a9b 100644
+--- a/lib/features/lighting/presentation/screens/lighting_screen.dart
++++ b/lib/features/lighting/presentation/screens/lighting_screen.dart
+@@ -7,7 +7,10 @@ import 'package:mechanix_settings/features/lighting/blocs/lighting_bloc.dart';
+ import 'package:mechanix_settings/features/lighting/blocs/lighting_event.dart';
+ import 'package:mechanix_settings/features/lighting/blocs/lighting_state.dart';
+ import 'package:mechanix_settings/features/lighting/data/models/lighting.dart';
++import 'package:mechanix_settings/features/lighting/data/models/lighting_effect.dart';
+ import 'package:mechanix_settings/features/lighting/presentation/widgets/lighting_color_picker.dart';
++import 'package:mechanix_settings/features/lighting/presentation/widgets/lighting_effect_sheet.dart';
++import 'package:mechanix_settings/features/lighting/presentation/widgets/lighting_ring.dart';
+ import 'package:mechanix_settings/l10n/app_localizations.dart';
+ import 'package:widgets/widgets.dart';
+ 
+@@ -157,8 +160,8 @@ class _SwitchTile extends StatelessWidget {
+   }
+ }
+ 
+-/// Brightness and colour of one zone (or of all of them while linked).
+-class _ZoneSection extends StatelessWidget {
++/// Brightness and effect of one zone (or of all of them while linked).
++class _ZoneSection extends StatefulWidget {
+   final LightingZone zone;
+   final String? title;
+   final bool enabled;
+@@ -170,21 +173,54 @@ class _ZoneSection extends StatelessWidget {
+     required this.enabled,
+   });
+ 
++  @override
++  State<_ZoneSection> createState() => _ZoneSectionState();
++}
++
++class _ZoneSectionState extends State<_ZoneSection> {
++  /// The segment the per-light colour picker edits.
++  int _segment = 0;
++
++  LightingZone get zone => widget.zone;
++
++  void _setEffect(LightingEffect effect) =>
++      context.read<LightingBloc>().add(LightingEffectChanged(zone.id, effect));
++
++  Widget _heading(ThemeData theme, String text) => MechanixListTile(
++    contentPadding: const EdgeInsets.symmetric(vertical: 18, horizontal: 24),
++    labelText: text,
++  );
++
++  Widget _picker(int index) => Padding(
++    padding: const EdgeInsets.symmetric(horizontal: 24),
++    child: LightingColorPicker(
++      color: index < zone.effect.colors.length
++          ? zone.effect.colors[index]
++          : zone.effect.primary,
++      enabled: widget.enabled,
++      onChanged: (c) => _setEffect(zone.effect.withColor(index, c)),
++    ),
++  );
++
+   @override
+   Widget build(BuildContext context) {
+     final l10n = AppLocalizations.of(context)!;
+     final theme = Theme.of(context);
+     final bloc = context.read<LightingBloc>();
++    final effect = zone.effect;
++    final kind = effect.kind;
++    final segments = zone.segments.length;
++    final segment = _segment.clamp(0, segments - 1);
+ 
+     return Column(
+       spacing: 8,
+       crossAxisAlignment: CrossAxisAlignment.start,
+       children: [
+-        if (title != null)
++        if (widget.title != null)
+           Padding(
+             padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+             child: Text(
+-              title!.toUpperCase(),
++              widget.title!.toUpperCase(),
+               style: theme.textTheme.labelLarge!.copyWith(
+                 color: theme.colorScheme.onPrimaryFixed,
+               ),
+@@ -215,28 +251,118 @@ class _ZoneSection extends StatelessWidget {
+             size: MechanixSliderSize.medium,
+             showValueLabel: false,
+             // A null callback disables the slider while the lights are off.
+-            onChanged: enabled
++            onChanged: widget.enabled
+                 ? (v) => bloc.add(
+-                    LightingZoneChanged(zone.id, brightness: (v * 255).round()),
++                    LightingBrightnessChanged(zone.id, (v * 255).round()),
+                   )
+                 : null,
+           ),
+         ),
+         MechanixListTile(
+-          contentPadding: const EdgeInsets.symmetric(
+-            vertical: 18,
+-            horizontal: 24,
++          key: ValueKey('lighting_effect_tile_${zone.id}'),
++          contentPadding: const EdgeInsets.only(
++            left: 24,
++            right: 8,
++            top: 4,
++            bottom: 4,
+           ),
+-          labelText: l10n.lightingColor,
+-        ),
+-        Padding(
+-          padding: const EdgeInsets.symmetric(horizontal: 24),
+-          child: LightingColorPicker(
+-            color: zone.color,
+-            enabled: enabled,
+-            onChanged: (c) => bloc.add(LightingZoneChanged(zone.id, color: c)),
++          height: 60,
++          enabled: widget.enabled,
++          labelText: l10n.lightingEffect,
++          onTap: () => LightingEffectSheet.show(
++            context,
++            selected: kind,
++            onSelect: (k) =>
++                _setEffect(zone.effect.asKind(k, segments: segments)),
+           ),
++          trailingWidgets: [
++            Text(
++              lightingEffectName(l10n, kind),
++              style: theme.textTheme.titleLarge!.copyWith(
++                color: theme.colorScheme.onPrimaryFixed,
++              ),
++            ),
++            MechanixIconButton.standard(
++              type: IconButtonType.rounded,
++              icon: ImageIcon(
++                const AssetImage(SettingIcons.caretRight),
++                color: theme.colorScheme.onSurface,
++                size: 20,
++              ),
++              onPressed: widget.enabled
++                  ? () => LightingEffectSheet.show(
++                      context,
++                      selected: kind,
++                      onSelect: (k) =>
++                          _setEffect(zone.effect.asKind(k, segments: segments)),
++                    )
++                  : null,
++            ),
++          ],
+         ),
++        // The effect's own controls.
++        if (kind.colorCount == 1) ...[
++          _heading(theme, l10n.lightingColor),
++          _picker(0),
++        ],
++        if (kind.colorCount == 2) ...[
++          _heading(theme, l10n.lightingFirstColor),
++          _picker(0),
++          _heading(theme, l10n.lightingSecondColor),
++          _picker(1),
++        ],
++        if (kind == LightingEffectKind.segments) ...[
++          _heading(theme, l10n.lightingLight(segment + 1, segments)),
++          Center(
++            child: LightingRing(
++              positions: zone.segments,
++              colors: effect.colors,
++              selected: segment,
++              enabled: widget.enabled,
++              onSelect: (i) => setState(() => _segment = i),
++            ),
++          ),
++          _picker(segment),
++        ],
++        if (kind == LightingEffectKind.custom)
++          Padding(
++            padding: const EdgeInsets.symmetric(horizontal: 24),
++            child: Text(
++              l10n.lightingEffectCustomHint,
++              style: theme.textTheme.bodyLarge!.copyWith(
++                color: theme.colorScheme.onPrimaryFixed,
++              ),
++            ),
++          ),
++        if (kind.isAnimated && kind != LightingEffectKind.custom) ...[
++          _heading(theme, l10n.lightingSpeed),
++          Padding(
++            padding: const EdgeInsets.symmetric(horizontal: 20),
++            child: MechanixSlider(
++              key: ValueKey('lighting_speed_${zone.id}'),
++              value: LightingEffect.speedForPeriod(effect.periodMs),
++              min: 0,
++              max: 1,
++              size: MechanixSliderSize.medium,
++              showValueLabel: false,
++              onChanged: widget.enabled
++                  ? (v) => _setEffect(
++                      effect.withPeriod(LightingEffect.periodForSpeed(v)),
++                    )
++                  : null,
++            ),
++          ),
++        ],
++        if (kind.isAnimated)
++          Padding(
++            padding: const EdgeInsets.fromLTRB(24, 4, 24, 8),
++            child: Text(
++              l10n.lightingAnimatedBattery,
++              style: theme.textTheme.bodyMedium!.copyWith(
++                color: theme.colorScheme.onPrimaryFixed,
++              ),
++            ),
++          ),
+       ],
+     );
+   }
+diff --git a/lib/features/lighting/presentation/widgets/lighting_effect_sheet.dart b/lib/features/lighting/presentation/widgets/lighting_effect_sheet.dart
+new file mode 100644
+index 0000000..fd4c64f
+--- /dev/null
++++ b/lib/features/lighting/presentation/widgets/lighting_effect_sheet.dart
+@@ -0,0 +1,86 @@
++import 'package:flutter/material.dart';
++import 'package:mechanix_settings/core/widgets/selection_sheet.dart';
++import 'package:mechanix_settings/features/lighting/data/models/lighting_effect.dart';
++import 'package:mechanix_settings/l10n/app_localizations.dart';
++import 'package:widgets/widgets.dart';
++
++String lightingEffectName(AppLocalizations l10n, LightingEffectKind kind) =>
++    switch (kind) {
++      LightingEffectKind.solid => l10n.lightingEffectSolid,
++      LightingEffectKind.segments => l10n.lightingEffectSegments,
++      LightingEffectKind.gradient => l10n.lightingEffectGradient,
++      LightingEffectKind.breathing => l10n.lightingEffectBreathing,
++      LightingEffectKind.shift => l10n.lightingEffectShift,
++      LightingEffectKind.wave => l10n.lightingEffectWave,
++      LightingEffectKind.rainbow => l10n.lightingEffectRainbow,
++      LightingEffectKind.custom => l10n.lightingEffectCustom,
++    };
++
++String _description(AppLocalizations l10n, LightingEffectKind kind) =>
++    switch (kind) {
++      LightingEffectKind.solid => l10n.lightingEffectSolidHint,
++      LightingEffectKind.segments => l10n.lightingEffectSegmentsHint,
++      LightingEffectKind.gradient => l10n.lightingEffectGradientHint,
++      LightingEffectKind.breathing => l10n.lightingEffectBreathingHint,
++      LightingEffectKind.shift => l10n.lightingEffectShiftHint,
++      LightingEffectKind.wave => l10n.lightingEffectWaveHint,
++      LightingEffectKind.rainbow => l10n.lightingEffectRainbowHint,
++      LightingEffectKind.custom => l10n.lightingEffectCustomHint,
++    };
++
++/// The list of effects; choosing one applies it at once (the sheet stays open until dismissed).
++class LightingEffectSheet extends StatefulWidget {
++  final LightingEffectKind selected;
++  final ValueChanged<LightingEffectKind> onSelect;
++
++  const LightingEffectSheet({
++    super.key,
++    required this.selected,
++    required this.onSelect,
++  });
++
++  static Future<void> show(
++    BuildContext context, {
++    required LightingEffectKind selected,
++    required ValueChanged<LightingEffectKind> onSelect,
++  }) {
++    return MechanixBottomSheet.showModal<void>(
++      context: context,
++      showDragHandle: true,
++      builder: (_) =>
++          LightingEffectSheet(selected: selected, onSelect: onSelect),
++    );
++  }
++
++  @override
++  State<LightingEffectSheet> createState() => _LightingEffectSheetState();
++}
++
++class _LightingEffectSheetState extends State<LightingEffectSheet> {
++  late LightingEffectKind _selected = widget.selected;
++
++  @override
++  Widget build(BuildContext context) {
++    final l10n = AppLocalizations.of(context)!;
++    return SelectionSheet(
++      title: l10n.lightingEffect,
++      options: [
++        for (final kind in [
++          ...LightingEffectKind.editable,
++          if (_selected == LightingEffectKind.custom) LightingEffectKind.custom,
++        ])
++          SelectionOption(
++            key: ValueKey('lighting_effect_${kind.name}'),
++            label: lightingEffectName(l10n, kind),
++            supportingText: _description(l10n, kind),
++            isSelected: kind == _selected,
++            enabled: kind != LightingEffectKind.custom,
++            onSelect: () {
++              setState(() => _selected = kind);
++              widget.onSelect(kind);
++            },
++          ),
++      ],
++    );
++  }
++}
+diff --git a/lib/features/lighting/presentation/widgets/lighting_ring.dart b/lib/features/lighting/presentation/widgets/lighting_ring.dart
+new file mode 100644
+index 0000000..57e1444
+--- /dev/null
++++ b/lib/features/lighting/presentation/widgets/lighting_ring.dart
+@@ -0,0 +1,102 @@
++import 'dart:math' as math;
++
++import 'package:flutter/material.dart';
++
++/// A zone's segments as dots round a ring, placed where they sit on the device, in their
++/// colours. Tapping a dot selects that segment.
++class LightingRing extends StatelessWidget {
++  /// 0.0-1.0 clockwise from the top, one per segment.
++  final List<double> positions;
++
++  /// 0xRRGGBB per segment, same order as [positions].
++  final List<int> colors;
++  final int selected;
++  final ValueChanged<int> onSelect;
++  final bool enabled;
++
++  const LightingRing({
++    super.key,
++    required this.positions,
++    required this.colors,
++    required this.selected,
++    required this.onSelect,
++    this.enabled = true,
++  });
++
++  static const double _size = 180;
++  static const double _dot = 44;
++
++  Offset _centre(int i) {
++    final angle =
++        positions[i] * 2 * math.pi - math.pi / 2; // clockwise from the top
++    const r = (_size - _dot) / 2;
++    return Offset(
++      _size / 2 + r * math.cos(angle),
++      _size / 2 + r * math.sin(angle),
++    );
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    final theme = Theme.of(context);
++    return Opacity(
++      opacity: enabled ? 1 : 0.4,
++      child: IgnorePointer(
++        ignoring: !enabled,
++        child: SizedBox(
++          width: _size,
++          height: _size,
++          child: Stack(
++            children: [
++              Positioned.fill(
++                child: Padding(
++                  padding: const EdgeInsets.all(_dot / 2),
++                  child: DecoratedBox(
++                    decoration: BoxDecoration(
++                      shape: BoxShape.circle,
++                      border: Border.all(
++                        color: theme.colorScheme.outlineVariant,
++                        width: 2,
++                      ),
++                    ),
++                  ),
++                ),
++              ),
++              for (var i = 0; i < positions.length; i++)
++                Positioned(
++                  left: _centre(i).dx - _dot / 2,
++                  top: _centre(i).dy - _dot / 2,
++                  child: GestureDetector(
++                    key: ValueKey('lighting_segment_$i'),
++                    onTap: () => onSelect(i),
++                    child: Container(
++                      width: _dot,
++                      height: _dot,
++                      padding: const EdgeInsets.all(4),
++                      decoration: BoxDecoration(
++                        shape: BoxShape.circle,
++                        border: Border.all(
++                          color: i == selected
++                              ? theme.colorScheme.onSurface
++                              : Colors.transparent,
++                          width: 3,
++                        ),
++                      ),
++                      child: DecoratedBox(
++                        decoration: BoxDecoration(
++                          shape: BoxShape.circle,
++                          color: Color(
++                            0xFF000000 | (i < colors.length ? colors[i] : 0),
++                          ),
++                        ),
++                      ),
++                    ),
++                  ),
++                ),
++            ],
++          ),
++        ),
++      ),
++    );
++  }
++}
+diff --git a/lib/l10n/app_en.arb b/lib/l10n/app_en.arb
+index b4bcf56..cc4ea8a 100644
+--- a/lib/l10n/app_en.arb
++++ b/lib/l10n/app_en.arb
+@@ -755,6 +755,34 @@
+   "lightingLinked": "Same for all lights",
+   "lightingFollowDisplay": "Follow display brightness",
+   "lightingColor": "Color",
++  "lightingEffect": "Effect",
++  "lightingFirstColor": "First color",
++  "lightingSecondColor": "Second color",
++  "lightingSpeed": "Speed",
++  "lightingLight": "Light {index} of {count}",
++  "@lightingLight": {
++    "placeholders": {
++      "index": {"type": "int"},
++      "count": {"type": "int"}
++    }
++  },
++  "lightingAnimatedBattery": "Moving effects use a little more battery while the lights are on.",
++  "lightingEffectSolid": "Solid",
++  "lightingEffectSolidHint": "One color",
++  "lightingEffectSegments": "Per light",
++  "lightingEffectSegmentsHint": "A color for each light round the stick",
++  "lightingEffectGradient": "Gradient",
++  "lightingEffectGradientHint": "Two colors blended round the stick",
++  "lightingEffectBreathing": "Breathing",
++  "lightingEffectBreathingHint": "One color fading in and out",
++  "lightingEffectShift": "Color shift",
++  "lightingEffectShiftHint": "Blends between two colors",
++  "lightingEffectWave": "Wave",
++  "lightingEffectWaveHint": "Two colors travelling round the stick",
++  "lightingEffectRainbow": "Rainbow",
++  "lightingEffectRainbowHint": "Every color travelling round the stick",
++  "lightingEffectCustom": "Custom",
++  "lightingEffectCustomHint": "A custom animation set outside Settings",
+   "failedToGetLighting": "Couldn't read the lighting settings",
+   "failedToUpdateLighting": "Couldn't change the lighting",
+   "lightingNotAllowed": "Not allowed to change the lighting"
+diff --git a/lib/l10n/app_localizations.dart b/lib/l10n/app_localizations.dart
+index 0133006..1370fac 100644
+--- a/lib/l10n/app_localizations.dart
++++ b/lib/l10n/app_localizations.dart
+@@ -2122,6 +2122,138 @@ abstract class AppLocalizations {
+   /// **'Color'**
+   String get lightingColor;
+ 
++  /// No description provided for @lightingEffect.
++  ///
++  /// In en, this message translates to:
++  /// **'Effect'**
++  String get lightingEffect;
++
++  /// No description provided for @lightingFirstColor.
++  ///
++  /// In en, this message translates to:
++  /// **'First color'**
++  String get lightingFirstColor;
++
++  /// No description provided for @lightingSecondColor.
++  ///
++  /// In en, this message translates to:
++  /// **'Second color'**
++  String get lightingSecondColor;
++
++  /// No description provided for @lightingSpeed.
++  ///
++  /// In en, this message translates to:
++  /// **'Speed'**
++  String get lightingSpeed;
++
++  /// No description provided for @lightingLight.
++  ///
++  /// In en, this message translates to:
++  /// **'Light {index} of {count}'**
++  String lightingLight(int index, int count);
++
++  /// No description provided for @lightingAnimatedBattery.
++  ///
++  /// In en, this message translates to:
++  /// **'Moving effects use a little more battery while the lights are on.'**
++  String get lightingAnimatedBattery;
++
++  /// No description provided for @lightingEffectSolid.
++  ///
++  /// In en, this message translates to:
++  /// **'Solid'**
++  String get lightingEffectSolid;
++
++  /// No description provided for @lightingEffectSolidHint.
++  ///
++  /// In en, this message translates to:
++  /// **'One color'**
++  String get lightingEffectSolidHint;
++
++  /// No description provided for @lightingEffectSegments.
++  ///
++  /// In en, this message translates to:
++  /// **'Per light'**
++  String get lightingEffectSegments;
++
++  /// No description provided for @lightingEffectSegmentsHint.
++  ///
++  /// In en, this message translates to:
++  /// **'A color for each light round the stick'**
++  String get lightingEffectSegmentsHint;
++
++  /// No description provided for @lightingEffectGradient.
++  ///
++  /// In en, this message translates to:
++  /// **'Gradient'**
++  String get lightingEffectGradient;
++
++  /// No description provided for @lightingEffectGradientHint.
++  ///
++  /// In en, this message translates to:
++  /// **'Two colors blended round the stick'**
++  String get lightingEffectGradientHint;
++
++  /// No description provided for @lightingEffectBreathing.
++  ///
++  /// In en, this message translates to:
++  /// **'Breathing'**
++  String get lightingEffectBreathing;
++
++  /// No description provided for @lightingEffectBreathingHint.
++  ///
++  /// In en, this message translates to:
++  /// **'One color fading in and out'**
++  String get lightingEffectBreathingHint;
++
++  /// No description provided for @lightingEffectShift.
++  ///
++  /// In en, this message translates to:
++  /// **'Color shift'**
++  String get lightingEffectShift;
++
++  /// No description provided for @lightingEffectShiftHint.
++  ///
++  /// In en, this message translates to:
++  /// **'Blends between two colors'**
++  String get lightingEffectShiftHint;
++
++  /// No description provided for @lightingEffectWave.
++  ///
++  /// In en, this message translates to:
++  /// **'Wave'**
++  String get lightingEffectWave;
++
++  /// No description provided for @lightingEffectWaveHint.
++  ///
++  /// In en, this message translates to:
++  /// **'Two colors travelling round the stick'**
++  String get lightingEffectWaveHint;
++
++  /// No description provided for @lightingEffectRainbow.
++  ///
++  /// In en, this message translates to:
++  /// **'Rainbow'**
++  String get lightingEffectRainbow;
++
++  /// No description provided for @lightingEffectRainbowHint.
++  ///
++  /// In en, this message translates to:
++  /// **'Every color travelling round the stick'**
++  String get lightingEffectRainbowHint;
++
++  /// No description provided for @lightingEffectCustom.
++  ///
++  /// In en, this message translates to:
++  /// **'Custom'**
++  String get lightingEffectCustom;
++
++  /// No description provided for @lightingEffectCustomHint.
++  ///
++  /// In en, this message translates to:
++  /// **'A custom animation set outside Settings'**
++  String get lightingEffectCustomHint;
++
+   /// No description provided for @failedToGetLighting.
+   ///
+   /// In en, this message translates to:
+diff --git a/lib/l10n/app_localizations_en.dart b/lib/l10n/app_localizations_en.dart
+index 7e0982e..83bbfbe 100644
+--- a/lib/l10n/app_localizations_en.dart
++++ b/lib/l10n/app_localizations_en.dart
+@@ -1126,6 +1126,78 @@ class AppLocalizationsEn extends AppLocalizations {
+   @override
+   String get lightingColor => 'Color';
+ 
++  @override
++  String get lightingEffect => 'Effect';
++
++  @override
++  String get lightingFirstColor => 'First color';
++
++  @override
++  String get lightingSecondColor => 'Second color';
++
++  @override
++  String get lightingSpeed => 'Speed';
++
++  @override
++  String lightingLight(int index, int count) {
++    return 'Light $index of $count';
++  }
++
++  @override
++  String get lightingAnimatedBattery =>
++      'Moving effects use a little more battery while the lights are on.';
++
++  @override
++  String get lightingEffectSolid => 'Solid';
++
++  @override
++  String get lightingEffectSolidHint => 'One color';
++
++  @override
++  String get lightingEffectSegments => 'Per light';
++
++  @override
++  String get lightingEffectSegmentsHint =>
++      'A color for each light round the stick';
++
++  @override
++  String get lightingEffectGradient => 'Gradient';
++
++  @override
++  String get lightingEffectGradientHint => 'Two colors blended round the stick';
++
++  @override
++  String get lightingEffectBreathing => 'Breathing';
++
++  @override
++  String get lightingEffectBreathingHint => 'One color fading in and out';
++
++  @override
++  String get lightingEffectShift => 'Color shift';
++
++  @override
++  String get lightingEffectShiftHint => 'Blends between two colors';
++
++  @override
++  String get lightingEffectWave => 'Wave';
++
++  @override
++  String get lightingEffectWaveHint => 'Two colors travelling round the stick';
++
++  @override
++  String get lightingEffectRainbow => 'Rainbow';
++
++  @override
++  String get lightingEffectRainbowHint =>
++      'Every color travelling round the stick';
++
++  @override
++  String get lightingEffectCustom => 'Custom';
++
++  @override
++  String get lightingEffectCustomHint =>
++      'A custom animation set outside Settings';
++
+   @override
+   String get failedToGetLighting => 'Couldn\'t read the lighting settings';
+ 
+diff --git a/test/features/lighting/blocs/lighting_bloc_test.dart b/test/features/lighting/blocs/lighting_bloc_test.dart
+index bd87999..396399e 100644
+--- a/test/features/lighting/blocs/lighting_bloc_test.dart
++++ b/test/features/lighting/blocs/lighting_bloc_test.dart
+@@ -7,24 +7,25 @@ import 'package:mechanix_settings/features/lighting/blocs/lighting_bloc.dart';
+ import 'package:mechanix_settings/features/lighting/blocs/lighting_event.dart';
+ import 'package:mechanix_settings/features/lighting/blocs/lighting_state.dart';
+ import 'package:mechanix_settings/features/lighting/data/models/lighting.dart';
++import 'package:mechanix_settings/features/lighting/data/models/lighting_effect.dart';
+ import 'package:mechanix_settings/features/lighting/data/repositories/lighting_repository.dart';
+ import 'package:mocktail/mocktail.dart';
+ 
+ class MockLightingRepository extends Mock implements LightingRepository {}
+ 
+-const left = LightingZone(
++final left = LightingZone(
+   id: 'left',
+   label: 'Left stick',
+-  color: 0xFF0000,
++  effect: LightingEffect.solid(0xFF0000),
+   brightness: 180,
+ );
+-const right = LightingZone(
++final right = LightingZone(
+   id: 'right',
+   label: 'Right stick',
+-  color: 0x0000FF,
++  effect: LightingEffect.solid(0x0000FF),
+   brightness: 20,
+ );
+-const settings = LightingSettings(
++final settings = LightingSettings(
+   available: true,
+   enabled: true,
+   linked: false,
+@@ -70,7 +71,7 @@ void main() {
+     act: (bloc) => bloc.add(const LightingStarted()),
+     expect: () => [
+       const LightingState(status: LightingStatus.loading),
+-      const LightingState(status: LightingStatus.loaded, settings: settings),
++      LightingState(status: LightingStatus.loaded, settings: settings),
+     ],
+     verify: (bloc) => expect(bloc.state.hasLights, isTrue),
+   );
+@@ -79,7 +80,7 @@ void main() {
+     'a change elsewhere reloads',
+     build: () => LightingBloc(repository),
+     seed: () =>
+-        const LightingState(status: LightingStatus.loaded, settings: settings),
++        LightingState(status: LightingStatus.loaded, settings: settings),
+     act: (bloc) async {
+       bloc.add(const LightingStarted());
+       await Future<void>.delayed(Duration.zero);
+@@ -93,14 +94,14 @@ void main() {
+   );
+ 
+   blocTest<LightingBloc, LightingState>(
+-    'a zone change shows at once and is sent',
++    'a brightness change shows at once and is sent',
+     setUp: () => when(
+-      () => repository.setZone(any(), any(), any()),
++      () => repository.setBrightness(any(), any()),
+     ).thenAnswer((_) async {}),
+     build: () => LightingBloc(repository),
+     seed: () =>
+-        const LightingState(status: LightingStatus.loaded, settings: settings),
+-    act: (bloc) => bloc.add(const LightingZoneChanged('right', brightness: 99)),
++        LightingState(status: LightingStatus.loaded, settings: settings),
++    act: (bloc) => bloc.add(const LightingBrightnessChanged('right', 99)),
+     expect: () => [
+       LightingState(
+         status: LightingStatus.loaded,
+@@ -108,10 +109,42 @@ void main() {
+           zones: [left, right.copyWith(brightness: 99)],
+         ),
+       ),
+-      const LightingState(status: LightingStatus.loaded, settings: settings),
++      LightingState(status: LightingStatus.loaded, settings: settings),
+     ],
+     verify: (_) =>
+-        verify(() => repository.setZone('right', 0x0000FF, 99)).called(1),
++        verify(() => repository.setBrightness('right', 99)).called(1),
++  );
++
++  blocTest<LightingBloc, LightingState>(
++    'an effect change shows at once and is sent',
++    setUp: () {
++      registerFallbackValue(LightingEffect.solid(0));
++      when(() => repository.setEffect(any(), any())).thenAnswer((_) async {});
++      when(
++        () => repository.load(),
++      ).thenAnswer((_) => Completer<LightingSettings>().future);
++    },
++    build: () => LightingBloc(repository),
++    seed: () =>
++        LightingState(status: LightingStatus.loaded, settings: settings),
++    act: (bloc) => bloc.add(
++      LightingEffectChanged(
++        'left',
++        LightingEffect.solid(
++          0x00FF00,
++        ).asKind(LightingEffectKind.wave, segments: 4),
++      ),
++    ),
++    verify: (bloc) {
++      final effect = bloc.state.settings.zones.first.effect;
++      expect(effect.kind, LightingEffectKind.wave);
++      expect(
++        bloc.state.settings.zones.last.effect.kind,
++        LightingEffectKind.solid,
++        reason: 'not linked',
++      );
++      verify(() => repository.setEffect('left', effect)).called(1);
++    },
+   );
+ 
+   blocTest<LightingBloc, LightingState>(
+@@ -124,14 +157,17 @@ void main() {
+     },
+     build: () => LightingBloc(repository),
+     seed: () =>
+-        const LightingState(status: LightingStatus.loaded, settings: settings),
++        LightingState(status: LightingStatus.loaded, settings: settings),
+     act: (bloc) => bloc.add(const LightingLinkedChanged(true)),
+     expect: () => [
+       LightingState(
+         status: LightingStatus.loaded,
+         settings: settings.copyWith(
+           linked: true,
+-          zones: [left, right.copyWith(color: 0xFF0000, brightness: 180)],
++          zones: [
++            left,
++            right.copyWith(effect: left.effect, brightness: 180),
++          ],
+         ),
+       ),
+     ],
+@@ -144,7 +180,7 @@ void main() {
+     ).thenThrow(const LightingNotAllowedException()),
+     build: () => LightingBloc(repository),
+     seed: () =>
+-        const LightingState(status: LightingStatus.loaded, settings: settings),
++        LightingState(status: LightingStatus.loaded, settings: settings),
+     act: (bloc) => bloc.add(const LightingEnabledChanged(false)),
+     expect: () => [
+       LightingState(
+@@ -156,7 +192,7 @@ void main() {
+         settings: settings.copyWith(enabled: false),
+         error: LightingError.notAllowed,
+       ),
+-      const LightingState(status: LightingStatus.loaded, settings: settings),
++      LightingState(status: LightingStatus.loaded, settings: settings),
+     ],
+   );
+ }
+diff --git a/test/features/lighting/data/lighting_test.dart b/test/features/lighting/data/lighting_test.dart
+index 5f83eb9..7a6a99c 100644
+--- a/test/features/lighting/data/lighting_test.dart
++++ b/test/features/lighting/data/lighting_test.dart
+@@ -4,6 +4,7 @@ import 'package:dbus/dbus.dart';
+ import 'package:flutter_test/flutter_test.dart';
+ import 'package:mechanix_settings/core/exceptions/lighting_exceptions.dart';
+ import 'package:mechanix_settings/features/lighting/data/models/lighting.dart';
++import 'package:mechanix_settings/features/lighting/data/models/lighting_effect.dart';
+ import 'package:mechanix_settings/features/lighting/data/repositories/lighting_repository_impl.dart';
+ import 'package:mechanix_settings/features/lighting/data/services/lighting_service.dart';
+ import 'package:mocktail/mocktail.dart';
+@@ -38,20 +39,43 @@ void main() {
+       expect(s.enabled, isTrue);
+       expect(s.linked, isFalse);
+       expect(s.followDisplay, isTrue);
+-      expect(s.zones, const [
+-        LightingZone(
+-          id: 'left',
+-          label: 'Left stick',
+-          color: 0xFF0000,
+-          brightness: 180,
+-        ),
+-        LightingZone(
+-          id: 'right',
+-          label: 'Right stick',
+-          color: 0x0000FF,
+-          brightness: 20,
+-        ),
++      expect(s.zones.map((z) => (z.id, z.color, z.brightness)), [
++        ('left', 0xFF0000, 180),
++        ('right', 0x0000FF, 20),
+       ]);
++      expect(
++        s.zones.first.effect.kind,
++        LightingEffectKind.solid,
++        reason: 'no Effects: the colour',
++      );
++    });
++
++    test('reads effects and segment positions', () {
++      final props = rp6Properties()
++        ..['Effects'] = DBusDict(DBusSignature('s'), DBusSignature('s'), {
++          const DBusString('left'): const DBusString(
++            '{"kind":"wave","colors":["FF0000","0000FF"],"period_ms":2000}',
++          ),
++        })
++        ..['SegmentPositions'] = DBusDict(
++          DBusSignature('s'),
++          DBusSignature('ad'),
++          {
++            const DBusString('left'): DBusArray.double([
++              0.125,
++              0.375,
++              0.625,
++              0.875,
++            ]),
++          },
++        );
++      final s = LightingSettings.fromProperties(props);
++      final left = s.zones.first;
++      expect(left.effect.kind, LightingEffectKind.wave);
++      expect(left.effect.colors, [0xFF0000, 0x0000FF]);
++      expect(left.effect.periodMs, 2000);
++      expect(left.segments, [0.125, 0.375, 0.625, 0.875]);
++      expect(s.zones.last.segments, [0.0], reason: 'no positions: one segment');
+     });
+ 
+     test('no zones or no hardware means unavailable', () {
+@@ -72,7 +96,10 @@ void main() {
+         [5, 20],
+       );
+       expect(
+-        linked.withZone('left', color: 0x00FF00).zones.map((z) => z.color),
++        linked
++            .withZone('left', effect: LightingEffect.solid(0x00FF00))
++            .zones
++            .map((z) => z.color),
+         [0x00FF00, 0x00FF00],
+       );
+     });
+@@ -92,15 +119,13 @@ void main() {
+       () async {
+         final sent = <int>[];
+         final gate = Completer<void>();
+-        when(() => service.setZone(any(), any(), any())).thenAnswer((
+-          inv,
+-        ) async {
+-          sent.add(inv.positionalArguments[2] as int);
++        when(() => service.setBrightness(any(), any())).thenAnswer((inv) async {
++          sent.add(inv.positionalArguments[1] as int);
+           if (sent.length == 1) await gate.future;
+         });
+ 
+         final calls = [
+-          for (var b = 1; b <= 5; b++) repository.setZone('left', 0xFFFFFF, b),
++          for (var b = 1; b <= 5; b++) repository.setBrightness('left', b),
+         ];
+         gate.complete();
+         await Future.wait(calls);
+@@ -134,4 +159,47 @@ void main() {
+       expect(await repository.isAvailable(), isFalse);
+     });
+   });
++
++  group('LightingEffect', () {
++    test('round-trips the service JSON', () {
++      const json =
++          '{"kind":"wave","colors":["FF0000","0000FF"],"period_ms":2000}';
++      expect(LightingEffect.fromJson(json).toJson(), json);
++      const custom =
++          '{"kind":"custom","frames":[{"colors":["FF0000"],"hold_ms":100,"fade_ms":50}]}';
++      expect(
++        LightingEffect.fromJson(custom).toJson(),
++        custom,
++        reason: 'unknown fields kept',
++      );
++      expect(
++        LightingEffect.fromJson('nonsense').kind,
++        LightingEffectKind.solid,
++      );
++    });
++
++    test('switching effect keeps what carries over', () {
++      final solid = LightingEffect.solid(0x00C8FF).withPeriod(1500);
++      final wave = solid.asKind(LightingEffectKind.wave, segments: 4);
++      expect(wave.colors.first, 0x00C8FF);
++      expect(wave.colors, hasLength(2));
++      expect(wave.periodMs, 1500);
++      final perLight = wave.asKind(LightingEffectKind.segments, segments: 4);
++      expect(perLight.colors, hasLength(4));
++      expect(perLight.withColor(2, 0x123456).colors[2], 0x123456);
++      expect(LightingEffectKind.rainbow.isAnimated, isTrue);
++      expect(LightingEffectKind.gradient.isAnimated, isFalse);
++    });
++
++    test('speed maps to a cycle length both ways', () {
++      expect(LightingEffect.periodForSpeed(0), 8000);
++      expect(LightingEffect.periodForSpeed(1), 500);
++      for (final ms in [500, 1000, 3000, 8000]) {
++        expect(
++          LightingEffect.periodForSpeed(LightingEffect.speedForPeriod(ms)),
++          closeTo(ms, ms * 0.01),
++        );
++      }
++    });
++  });
+ }
