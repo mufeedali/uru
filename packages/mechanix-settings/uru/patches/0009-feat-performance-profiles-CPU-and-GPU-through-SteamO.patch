@@ -1,0 +1,1395 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mufeed Ali <me@mufeed.dev>
+Date: Sat, 26 Dec 2026 15:50:13 +0530
+Subject: [PATCH] feat(performance): profiles, CPU and GPU through SteamOS
+ Manager
+
+A Performance page on SteamOS Manager's session API (com.steampowered.SteamOSManager1), the common
+interface handheld OSes give for this: the performance profile, the CPU governor and scheduler, and
+the GPU's manual clock. Only what the device's SteamOS Manager offers is shown, and the menu entry
+only when it offers anything. Changes made elsewhere (Game Mode's quick access menu) are followed;
+a refused write goes back.
+---
+ lib/app_blocs.dart                            |  10 +
+ lib/app_repositories.dart                     |   5 +
+ lib/core/constants/app_routes.dart            |   1 +
+ .../exceptions/performance_exceptions.dart    |  10 +
+ .../performance/blocs/performance_bloc.dart   |  94 +++++++
+ .../performance/blocs/performance_event.dart  |  55 ++++
+ .../performance/blocs/performance_state.dart  |  33 +++
+ .../performance/data/models/performance.dart  |  91 +++++++
+ .../repositories/performance_repository.dart  |  15 ++
+ .../performance_repository_impl.dart          |  61 +++++
+ .../services/steamos_manager_service.dart     | 128 +++++++++
+ .../screens/performance_screen.dart           | 246 ++++++++++++++++++
+ .../screens/settings_menu_screen.dart         |  15 ++
+ lib/l10n/app_en.arb                           |  13 +
+ lib/l10n/app_localizations.dart               |  48 ++++
+ lib/l10n/app_localizations_en.dart            |  27 ++
+ lib/main.dart                                 |   2 +
+ .../performance/performance_bloc_test.dart    | 116 +++++++++
+ .../performance/performance_screen_test.dart  |  87 +++++++
+ .../steamos_manager_service_test.dart         | 105 ++++++++
+ 20 files changed, 1162 insertions(+)
+ create mode 100644 lib/core/exceptions/performance_exceptions.dart
+ create mode 100644 lib/features/performance/blocs/performance_bloc.dart
+ create mode 100644 lib/features/performance/blocs/performance_event.dart
+ create mode 100644 lib/features/performance/blocs/performance_state.dart
+ create mode 100644 lib/features/performance/data/models/performance.dart
+ create mode 100644 lib/features/performance/data/repositories/performance_repository.dart
+ create mode 100644 lib/features/performance/data/repositories/performance_repository_impl.dart
+ create mode 100644 lib/features/performance/data/services/steamos_manager_service.dart
+ create mode 100644 lib/features/performance/presentation/screens/performance_screen.dart
+ create mode 100644 test/features/performance/performance_bloc_test.dart
+ create mode 100644 test/features/performance/performance_screen_test.dart
+ create mode 100644 test/features/performance/steamos_manager_service_test.dart
+
+diff --git a/lib/app_blocs.dart b/lib/app_blocs.dart
+index b9322ba..a416d2f 100644
+--- a/lib/app_blocs.dart
++++ b/lib/app_blocs.dart
+@@ -23,6 +23,9 @@ import 'package:mechanix_settings/features/lighting/data/repositories/lighting_r
+ import 'package:mechanix_settings/features/lock_screen/blocs/lock_screen_bloc.dart';
+ import 'package:mechanix_settings/features/lock_screen/blocs/lock_screen_event.dart';
+ import 'package:mechanix_settings/features/lock_screen/data/repositories/lock_screen_repository.dart';
++import 'package:mechanix_settings/features/performance/blocs/performance_bloc.dart';
++import 'package:mechanix_settings/features/performance/blocs/performance_event.dart';
++import 'package:mechanix_settings/features/performance/data/repositories/performance_repository.dart';
+ import 'package:mechanix_settings/features/sound/blocs/sound_bloc.dart';
+ import 'package:mechanix_settings/features/sound/blocs/sound_event.dart';
+ import 'package:mechanix_settings/features/sound/data/repositories/sound_repository.dart';
+@@ -92,6 +95,13 @@ class AppBlocs extends StatelessWidget {
+               LightingBloc(context.read<LightingRepository>())
+                 ..add(const LightingStarted()),
+         ),
++        // Not lazy: the settings menu shows Performance only on a device that has it.
++        BlocProvider<PerformanceBloc>(
++          lazy: false,
++          create: (context) =>
++              PerformanceBloc(context.read<PerformanceRepository>())
++                ..add(const PerformanceStarted()),
++        ),
+         BlocProvider<LockScreenBloc>(
+           create: (context) =>
+               LockScreenBloc(context.read<LockScreenRepository>())
+diff --git a/lib/app_repositories.dart b/lib/app_repositories.dart
+index cbacf8d..b4739a6 100644
+--- a/lib/app_repositories.dart
++++ b/lib/app_repositories.dart
+@@ -15,6 +15,8 @@ import 'package:mechanix_settings/features/lighting/data/repositories/lighting_r
+ import 'package:mechanix_settings/features/lighting/data/repositories/lighting_repository_impl.dart';
+ import 'package:mechanix_settings/features/lock_screen/data/repositories/lock_screen_repository.dart';
+ import 'package:mechanix_settings/features/lock_screen/data/repositories/lock_screen_repository_impl.dart';
++import 'package:mechanix_settings/features/performance/data/repositories/performance_repository.dart';
++import 'package:mechanix_settings/features/performance/data/repositories/performance_repository_impl.dart';
+ import 'package:mechanix_settings/features/language/data/repositories/language_repository_impl.dart';
+ import 'package:mechanix_settings/features/sound/data/repositories/sound_repository.dart';
+ import 'package:mechanix_settings/features/sound/data/repositories/sound_repository_impl.dart';
+@@ -61,6 +63,9 @@ class AppRepositories extends StatelessWidget {
+         RepositoryProvider<LockScreenRepository>(
+           create: (_) => LockScreenRepositoryImpl(),
+         ),
++        RepositoryProvider<PerformanceRepository>(
++          create: (_) => PerformanceRepositoryImpl(),
++        ),
+       ],
+       child: child,
+     );
+diff --git a/lib/core/constants/app_routes.dart b/lib/core/constants/app_routes.dart
+index 88e3f8e..d962663 100644
+--- a/lib/core/constants/app_routes.dart
++++ b/lib/core/constants/app_routes.dart
+@@ -7,5 +7,6 @@ class AppRoutes {
+   static const language = '/language';
+   static const lighting = '/lighting';
+   static const lockScreen = '/lock-screen';
++  static const performance = '/performance';
+ }
+ 
+diff --git a/lib/core/exceptions/performance_exceptions.dart b/lib/core/exceptions/performance_exceptions.dart
+new file mode 100644
+index 0000000..dac0832
+--- /dev/null
++++ b/lib/core/exceptions/performance_exceptions.dart
+@@ -0,0 +1,10 @@
++/// A performance setting SteamOS Manager refused or couldn't apply.
++class SetPerformanceException implements Exception {
++  /// What was being set, for the log.
++  final String what;
++
++  const SetPerformanceException(this.what);
++
++  @override
++  String toString() => 'Failed to set the $what.';
++}
+diff --git a/lib/features/performance/blocs/performance_bloc.dart b/lib/features/performance/blocs/performance_bloc.dart
+new file mode 100644
+index 0000000..159f4b8
+--- /dev/null
++++ b/lib/features/performance/blocs/performance_bloc.dart
+@@ -0,0 +1,94 @@
++import 'package:flutter_bloc/flutter_bloc.dart';
++import 'package:mechanix_settings/core/exceptions/performance_exceptions.dart';
++import 'package:mechanix_settings/core/utils/app_logger.dart';
++import 'package:mechanix_settings/features/performance/data/models/performance.dart';
++import 'package:mechanix_settings/features/performance/data/repositories/performance_repository.dart';
++import 'performance_event.dart';
++import 'performance_state.dart';
++
++class PerformanceBloc extends Bloc<PerformanceEvent, PerformanceState> {
++  final PerformanceRepository _repository;
++
++  PerformanceBloc(this._repository) : super(const PerformanceState()) {
++    on<PerformanceStarted>(_onStarted);
++    on<ProfileSelected>(
++      (e, emit) => _apply(
++        emit,
++        (p) => p.copyWith(profile: p.profile?.withCurrent(e.value)),
++        () => _repository.setProfile(e.value),
++      ),
++    );
++    on<CpuGovernorSelected>(
++      (e, emit) => _apply(
++        emit,
++        (p) => p.copyWith(cpuGovernor: p.cpuGovernor?.withCurrent(e.value)),
++        () => _repository.setCpuGovernor(e.value),
++      ),
++    );
++    on<CpuSchedulerSelected>(
++      (e, emit) => _apply(
++        emit,
++        (p) => p.copyWith(cpuScheduler: p.cpuScheduler?.withCurrent(e.value)),
++        () => _repository.setCpuScheduler(e.value),
++      ),
++    );
++    on<GpuManualToggled>(_onGpuManual);
++    on<GpuClockChanged>(
++      (e, emit) => _apply(
++        emit,
++        (p) => p.copyWith(gpu: p.gpu?.copyWith(manualClock: e.mhz)),
++        () => _repository.setGpuClock(e.mhz),
++      ),
++    );
++  }
++
++  Future<void> _onStarted(
++    PerformanceStarted event,
++    Emitter<PerformanceState> emit,
++  ) async {
++    emit(state.copyWith(loaded: true, performance: await _repository.read()));
++    await emit.onEach<void>(
++      _repository.changes(),
++      onData: (_) async {
++        // Await before reading state, which may change meanwhile.
++        final performance = await _repository.read();
++        emit(state.copyWith(performance: performance));
++      },
++      onError: (e, stack) =>
++          AppLogger.e("PerformanceBloc: changes", error: e, stack: stack),
++    );
++  }
++
++  /// Shows [change] at once; on a failed [write], goes back and says so.
++  Future<void> _apply(
++    Emitter<PerformanceState> emit,
++    Performance Function(Performance) change,
++    Future<void> Function() write,
++  ) async {
++    final before = state.performance;
++    emit(state.copyWith(performance: change(before)));
++    try {
++      await write();
++    } on SetPerformanceException {
++      emit(state.copyWith(performance: before, failed: true));
++    }
++  }
++
++  Future<void> _onGpuManual(
++    GpuManualToggled event,
++    Emitter<PerformanceState> emit,
++  ) {
++    final gpu = state.performance.gpu;
++    if (gpu == null) return Future.value();
++    final level = event.manual
++        ? GpuPerformance.manual
++        : (gpu.level.available.contains('auto')
++              ? 'auto'
++              : gpu.level.available.first);
++    return _apply(
++      emit,
++      (p) => p.copyWith(gpu: gpu.copyWith(level: gpu.level.withCurrent(level))),
++      () => _repository.setGpuLevel(level),
++    );
++  }
++}
+diff --git a/lib/features/performance/blocs/performance_event.dart b/lib/features/performance/blocs/performance_event.dart
+new file mode 100644
+index 0000000..31e79ab
+--- /dev/null
++++ b/lib/features/performance/blocs/performance_event.dart
+@@ -0,0 +1,55 @@
++import 'package:equatable/equatable.dart';
++
++sealed class PerformanceEvent extends Equatable {
++  const PerformanceEvent();
++
++  @override
++  List<Object?> get props => [];
++}
++
++/// Load what the device offers, then follow changes made elsewhere.
++class PerformanceStarted extends PerformanceEvent {
++  const PerformanceStarted();
++}
++
++class ProfileSelected extends PerformanceEvent {
++  final String value;
++  const ProfileSelected(this.value);
++
++  @override
++  List<Object?> get props => [value];
++}
++
++class CpuGovernorSelected extends PerformanceEvent {
++  final String value;
++  const CpuGovernorSelected(this.value);
++
++  @override
++  List<Object?> get props => [value];
++}
++
++class CpuSchedulerSelected extends PerformanceEvent {
++  final String value;
++  const CpuSchedulerSelected(this.value);
++
++  @override
++  List<Object?> get props => [value];
++}
++
++/// Manual GPU clock on (the clock below), or back to automatic.
++class GpuManualToggled extends PerformanceEvent {
++  final bool manual;
++  const GpuManualToggled(this.manual);
++
++  @override
++  List<Object?> get props => [manual];
++}
++
++/// A GPU clock in MHz, applied once the slider is let go.
++class GpuClockChanged extends PerformanceEvent {
++  final int mhz;
++  const GpuClockChanged(this.mhz);
++
++  @override
++  List<Object?> get props => [mhz];
++}
+diff --git a/lib/features/performance/blocs/performance_state.dart b/lib/features/performance/blocs/performance_state.dart
+new file mode 100644
+index 0000000..b549688
+--- /dev/null
++++ b/lib/features/performance/blocs/performance_state.dart
+@@ -0,0 +1,33 @@
++import 'package:equatable/equatable.dart';
++import 'package:mechanix_settings/features/performance/data/models/performance.dart';
++
++class PerformanceState extends Equatable {
++  /// Done reading what the device offers.
++  final bool loaded;
++  final Performance performance;
++
++  /// The last write failed; shown once.
++  final bool failed;
++
++  const PerformanceState({
++    this.loaded = false,
++    this.performance = Performance.none,
++    this.failed = false,
++  });
++
++  /// Whether to offer the Performance page at all.
++  bool get available => loaded && !performance.isEmpty;
++
++  PerformanceState copyWith({
++    bool? loaded,
++    Performance? performance,
++    bool failed = false,
++  }) => PerformanceState(
++    loaded: loaded ?? this.loaded,
++    performance: performance ?? this.performance,
++    failed: failed,
++  );
++
++  @override
++  List<Object?> get props => [loaded, performance, failed];
++}
+diff --git a/lib/features/performance/data/models/performance.dart b/lib/features/performance/data/models/performance.dart
+new file mode 100644
+index 0000000..d745a1a
+--- /dev/null
++++ b/lib/features/performance/data/models/performance.dart
+@@ -0,0 +1,91 @@
++import 'package:equatable/equatable.dart';
++
++/// A choice among the values a SteamOS Manager property accepts.
++class Choice extends Equatable {
++  final List<String> available;
++  final String current;
++
++  const Choice({required this.available, required this.current});
++
++  Choice withCurrent(String value) =>
++      Choice(available: available, current: value);
++
++  @override
++  List<Object?> get props => [available, current];
++}
++
++/// The GPU's performance level, and its clock when manual.
++class GpuPerformance extends Equatable {
++  final Choice level;
++
++  /// MHz.
++  final int manualClock;
++  final int manualClockMin;
++  final int manualClockMax;
++
++  const GpuPerformance({
++    required this.level,
++    required this.manualClock,
++    required this.manualClockMin,
++    required this.manualClockMax,
++  });
++
++  static const manual = 'manual';
++
++  bool get isManual => level.current == manual;
++  bool get canBeManual => level.available.contains(manual);
++
++  GpuPerformance copyWith({Choice? level, int? manualClock}) => GpuPerformance(
++    level: level ?? this.level,
++    manualClock: manualClock ?? this.manualClock,
++    manualClockMin: manualClockMin,
++    manualClockMax: manualClockMax,
++  );
++
++  @override
++  List<Object?> get props => [
++    level,
++    manualClock,
++    manualClockMin,
++    manualClockMax,
++  ];
++}
++
++/// What the device's SteamOS Manager offers. A null part is an interface
++/// the device doesn't have.
++class Performance extends Equatable {
++  final Choice? profile;
++  final Choice? cpuGovernor;
++  final Choice? cpuScheduler;
++  final GpuPerformance? gpu;
++
++  const Performance({
++    this.profile,
++    this.cpuGovernor,
++    this.cpuScheduler,
++    this.gpu,
++  });
++
++  static const none = Performance();
++
++  bool get isEmpty =>
++      profile == null &&
++      cpuGovernor == null &&
++      cpuScheduler == null &&
++      gpu == null;
++
++  Performance copyWith({
++    Choice? profile,
++    Choice? cpuGovernor,
++    Choice? cpuScheduler,
++    GpuPerformance? gpu,
++  }) => Performance(
++    profile: profile ?? this.profile,
++    cpuGovernor: cpuGovernor ?? this.cpuGovernor,
++    cpuScheduler: cpuScheduler ?? this.cpuScheduler,
++    gpu: gpu ?? this.gpu,
++  );
++
++  @override
++  List<Object?> get props => [profile, cpuGovernor, cpuScheduler, gpu];
++}
+diff --git a/lib/features/performance/data/repositories/performance_repository.dart b/lib/features/performance/data/repositories/performance_repository.dart
+new file mode 100644
+index 0000000..60b69a6
+--- /dev/null
++++ b/lib/features/performance/data/repositories/performance_repository.dart
+@@ -0,0 +1,15 @@
++import 'package:mechanix_settings/features/performance/data/models/performance.dart';
++
++abstract class PerformanceRepository {
++  /// What the device offers; [Performance.none] when nothing.
++  Future<Performance> read();
++  Future<void> setProfile(String value);
++  Future<void> setCpuGovernor(String value);
++  Future<void> setCpuScheduler(String value);
++  Future<void> setGpuLevel(String value);
++  Future<void> setGpuClock(int mhz);
++
++  /// Fires when a setting changes, here or elsewhere.
++  Stream<void> changes();
++  Future<void> close();
++}
+diff --git a/lib/features/performance/data/repositories/performance_repository_impl.dart b/lib/features/performance/data/repositories/performance_repository_impl.dart
+new file mode 100644
+index 0000000..54c9f2b
+--- /dev/null
++++ b/lib/features/performance/data/repositories/performance_repository_impl.dart
+@@ -0,0 +1,61 @@
++import 'package:mechanix_settings/core/exceptions/performance_exceptions.dart';
++import 'package:mechanix_settings/core/utils/app_logger.dart';
++import 'package:mechanix_settings/features/performance/data/models/performance.dart';
++import 'package:mechanix_settings/features/performance/data/services/steamos_manager_service.dart';
++import 'performance_repository.dart';
++
++class PerformanceRepositoryImpl implements PerformanceRepository {
++  final SteamOsManagerService _service;
++
++  PerformanceRepositoryImpl({SteamOsManagerService? service})
++    : _service = service ?? SteamOsManagerService();
++
++  @override
++  Future<Performance> read() async {
++    try {
++      return await _service.read();
++    } catch (e, stack) {
++      AppLogger.e(
++        "Failed to read performance settings",
++        error: e,
++        stack: stack,
++      );
++      return Performance.none;
++    }
++  }
++
++  Future<void> _set(String what, Future<void> Function() write) async {
++    try {
++      await write();
++    } catch (e, stack) {
++      AppLogger.e("Failed to set $what", error: e, stack: stack);
++      throw SetPerformanceException(what);
++    }
++  }
++
++  @override
++  Future<void> setProfile(String value) =>
++      _set('performance profile', () => _service.setProfile(value));
++
++  @override
++  Future<void> setCpuGovernor(String value) =>
++      _set('CPU governor', () => _service.setCpuGovernor(value));
++
++  @override
++  Future<void> setCpuScheduler(String value) =>
++      _set('CPU scheduler', () => _service.setCpuScheduler(value));
++
++  @override
++  Future<void> setGpuLevel(String value) =>
++      _set('GPU performance level', () => _service.setGpuLevel(value));
++
++  @override
++  Future<void> setGpuClock(int mhz) =>
++      _set('GPU clock', () => _service.setGpuClock(mhz));
++
++  @override
++  Stream<void> changes() => _service.changes();
++
++  @override
++  Future<void> close() => _service.close();
++}
+diff --git a/lib/features/performance/data/services/steamos_manager_service.dart b/lib/features/performance/data/services/steamos_manager_service.dart
+new file mode 100644
+index 0000000..9bb31f3
+--- /dev/null
++++ b/lib/features/performance/data/services/steamos_manager_service.dart
+@@ -0,0 +1,128 @@
++import 'dart:async';
++
++import 'package:dbus/dbus.dart';
++import 'package:mechanix_settings/features/performance/data/models/performance.dart';
++
++/// SteamOS Manager on the session bus: the common interface handheld OSes
++/// offer for performance (profiles, CPU governor and scheduler, GPU clock),
++/// over whatever does the work on the device.
++class SteamOsManagerService {
++  static const String busName = 'com.steampowered.SteamOSManager1';
++  static const String objectPath = '/com/steampowered/SteamOSManager1';
++  static const String _prefix = 'com.steampowered.SteamOSManager1';
++  static const String profileIface = '$_prefix.PerformanceProfile1';
++  static const String cpuScalingIface = '$_prefix.CpuScaling1';
++  static const String cpuSchedulerIface = '$_prefix.CpuScheduler1';
++  static const String gpuIface = '$_prefix.GpuPerformanceLevel1';
++
++  final DBusClient? _injectedClient;
++  DBusClient? _client;
++  DBusRemoteObject? _object;
++
++  SteamOsManagerService({DBusClient? client}) : _injectedClient = client;
++
++  DBusRemoteObject get _remote {
++    _client ??= _injectedClient ?? DBusClient.session();
++    return _object ??= DBusRemoteObject(
++      _client!,
++      name: busName,
++      path: DBusObjectPath(objectPath),
++    );
++  }
++
++  /// Everything the device offers; [Performance.none] without SteamOS Manager.
++  Future<Performance> read() async {
++    final Set<String> interfaces;
++    try {
++      final node = await _remote.introspect();
++      interfaces = {for (final i in node.interfaces) i.name};
++    } on DBusServiceUnknownException {
++      return Performance.none;
++    }
++    Future<Map<String, DBusValue>> all(String iface) async =>
++        interfaces.contains(iface) ? await _remote.getAllProperties(iface) : {};
++
++    final profile = await all(profileIface);
++    final cpu = await all(cpuScalingIface);
++    final scheduler = await all(cpuSchedulerIface);
++    final gpu = await all(gpuIface);
++    return Performance(
++      profile: _choice(
++        profile,
++        'AvailablePerformanceProfiles',
++        'PerformanceProfile',
++      ),
++      cpuGovernor: _choice(
++        cpu,
++        'AvailableCpuScalingGovernors',
++        'CpuScalingGovernor',
++      ),
++      cpuScheduler: _choice(
++        scheduler,
++        'AvailableCpuSchedulers',
++        'CpuScheduler',
++      ),
++      gpu: _gpu(gpu),
++    );
++  }
++
++  static Choice? _choice(
++    Map<String, DBusValue> props,
++    String available,
++    String current,
++  ) {
++    final list = props[available];
++    final value = props[current];
++    if (list is! DBusArray || value is! DBusString) return null;
++    return Choice(available: list.mapString().toList(), current: value.value);
++  }
++
++  static GpuPerformance? _gpu(Map<String, DBusValue> props) {
++    final level = _choice(
++      props,
++      'AvailableGpuPerformanceLevels',
++      'GpuPerformanceLevel',
++    );
++    if (level == null) return null;
++    int u(String name) => (props[name] as DBusUint32?)?.value ?? 0;
++    return GpuPerformance(
++      level: level,
++      manualClock: u('ManualGpuClock'),
++      manualClockMin: u('ManualGpuClockMin'),
++      manualClockMax: u('ManualGpuClockMax'),
++    );
++  }
++
++  Future<void> setProfile(String value) => _remote.setProperty(
++    profileIface,
++    'PerformanceProfile',
++    DBusString(value),
++  );
++
++  Future<void> setCpuGovernor(String value) => _remote.setProperty(
++    cpuScalingIface,
++    'CpuScalingGovernor',
++    DBusString(value),
++  );
++
++  Future<void> setCpuScheduler(String value) =>
++      _remote.setProperty(cpuSchedulerIface, 'CpuScheduler', DBusString(value));
++
++  Future<void> setGpuLevel(String value) =>
++      _remote.setProperty(gpuIface, 'GpuPerformanceLevel', DBusString(value));
++
++  Future<void> setGpuClock(int mhz) =>
++      _remote.setProperty(gpuIface, 'ManualGpuClock', DBusUint32(mhz));
++
++  /// Fires when any of the properties above changes, here or elsewhere (Game
++  /// Mode's quick access menu, say).
++  Stream<void> changes() => _remote.propertiesChanged
++      .where((s) => s.propertiesInterface.startsWith(_prefix))
++      .map((_) {});
++
++  Future<void> close() async {
++    if (_injectedClient == null) await _client?.close();
++    _client = null;
++    _object = null;
++  }
++}
+diff --git a/lib/features/performance/presentation/screens/performance_screen.dart b/lib/features/performance/presentation/screens/performance_screen.dart
+new file mode 100644
+index 0000000..b9ec2f7
+--- /dev/null
++++ b/lib/features/performance/presentation/screens/performance_screen.dart
+@@ -0,0 +1,246 @@
++import 'package:flutter/material.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
++import 'package:mechanix_settings/core/constants/icons.dart';
++import 'package:mechanix_settings/core/widgets/selection_sheet.dart';
++import 'package:mechanix_settings/features/performance/blocs/performance_bloc.dart';
++import 'package:mechanix_settings/features/performance/blocs/performance_event.dart';
++import 'package:mechanix_settings/features/performance/blocs/performance_state.dart';
++import 'package:mechanix_settings/features/performance/data/models/performance.dart';
++import 'package:mechanix_settings/l10n/app_localizations.dart';
++import 'package:widgets/widgets.dart';
++
++const _tilePadding = EdgeInsets.symmetric(vertical: 18, horizontal: 24);
++
++class PerformanceScreen extends StatelessWidget {
++  const PerformanceScreen({super.key});
++
++  @override
++  Widget build(BuildContext context) {
++    final l10n = AppLocalizations.of(context)!;
++    final theme = Theme.of(context);
++
++    return BlocListener<PerformanceBloc, PerformanceState>(
++      listenWhen: (a, b) => b.failed && !a.failed,
++      listener: (context, _) => ScaffoldMessenger.of(
++        context,
++      ).showSnackBar(SnackBar(content: Text(l10n.performanceSetFailed))),
++      child: Scaffold(
++        backgroundColor: theme.colorScheme.surfaceContainerLowest,
++        appBar: MechanixAppBar.small(
++          primary: false,
++          leading: MechanixIconButton.standard(
++            size: IconButtonSize.small,
++            icon: ImageIcon(
++              const AssetImage(SettingIcons.back),
++              color: theme.colorScheme.onSurface,
++            ),
++            onPressed: () => Navigator.pop(context),
++          ),
++          titleSpacing: 0,
++          leadingWidth: 48,
++          title: Text(
++            l10n.performance.toUpperCase(),
++            style: theme.textTheme.headlineSmall!.copyWith(
++              color: theme.colorScheme.onSurface,
++            ),
++          ),
++          backgroundColor: Colors.transparent,
++        ),
++        body: BlocBuilder<PerformanceBloc, PerformanceState>(
++          builder: (context, state) {
++            final p = state.performance;
++            final bloc = context.read<PerformanceBloc>();
++            return SingleChildScrollView(
++              child: Column(
++                spacing: 8,
++                crossAxisAlignment: CrossAxisAlignment.start,
++                children: [
++                  if (p.profile case final profile?) ...[
++                    _Heading(l10n.performanceProfile),
++                    for (final value in profile.available)
++                      MechanixListTile(
++                        key: ValueKey('performance_profile_$value'),
++                        contentPadding: const EdgeInsets.symmetric(
++                          vertical: 8,
++                          horizontal: 12,
++                        ),
++                        onTap: () => bloc.add(ProfileSelected(value)),
++                        leadingWidgets: [
++                          MechanixRadio<String>(
++                            value: value,
++                            groupValue: profile.current,
++                            onChanged: (_) => bloc.add(ProfileSelected(value)),
++                          ),
++                        ],
++                        labelText: value,
++                      ),
++                  ],
++                  if (p.cpuGovernor != null ||
++                      p.cpuScheduler != null ||
++                      p.gpu != null)
++                    _Heading(l10n.performanceAdvanced),
++                  if (p.cpuGovernor case final governor?)
++                    _ChoiceTile(
++                      key: const ValueKey('performance_cpu_governor'),
++                      title: l10n.performanceCpuGovernor,
++                      choice: governor,
++                      onSelect: (v) => bloc.add(CpuGovernorSelected(v)),
++                    ),
++                  if (p.cpuScheduler case final scheduler?)
++                    _ChoiceTile(
++                      key: const ValueKey('performance_cpu_scheduler'),
++                      title: l10n.performanceCpuScheduler,
++                      choice: scheduler,
++                      onSelect: (v) => bloc.add(CpuSchedulerSelected(v)),
++                    ),
++                  if (p.gpu case final gpu? when gpu.canBeManual) ...[
++                    MechanixListTile(
++                      contentPadding: _tilePadding,
++                      labelText: l10n.performanceManualGpuClock,
++                      onTap: () => bloc.add(GpuManualToggled(!gpu.isManual)),
++                      trailingWidgets: [
++                        MechanixSwitch(
++                          key: const ValueKey('performance_gpu_manual'),
++                          value: gpu.isManual,
++                          onChanged: (v) => bloc.add(GpuManualToggled(v)),
++                        ),
++                      ],
++                    ),
++                    if (gpu.isManual) _GpuClockSlider(gpu: gpu),
++                  ],
++                ],
++              ),
++            );
++          },
++        ),
++      ),
++    );
++  }
++}
++
++class _Heading extends StatelessWidget {
++  final String text;
++  const _Heading(this.text);
++
++  @override
++  Widget build(BuildContext context) {
++    final theme = Theme.of(context);
++    return Padding(
++      padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
++      child: Text(
++        text.toUpperCase(),
++        style: theme.textTheme.titleSmall?.copyWith(
++          color: theme.colorScheme.onSurfaceVariant,
++        ),
++      ),
++    );
++  }
++}
++
++/// A value from a list, picked in a sheet.
++class _ChoiceTile extends StatelessWidget {
++  final String title;
++  final Choice choice;
++  final ValueChanged<String> onSelect;
++
++  const _ChoiceTile({
++    super.key,
++    required this.title,
++    required this.choice,
++    required this.onSelect,
++  });
++
++  @override
++  Widget build(BuildContext context) {
++    final theme = Theme.of(context);
++    void open() => MechanixBottomSheet.showModal<void>(
++      context: context,
++      showDragHandle: true,
++      builder: (sheet) => SelectionSheet(
++        title: title,
++        options: [
++          for (final value in choice.available)
++            SelectionOption(
++              key: ValueKey('choice_$value'),
++              label: value,
++              isSelected: value == choice.current,
++              onSelect: () {
++                onSelect(value);
++                Navigator.of(sheet).pop();
++              },
++            ),
++        ],
++      ),
++    );
++    return MechanixListTile(
++      contentPadding: _tilePadding,
++      labelText: title,
++      onTap: open,
++      trailingWidgets: [
++        Text(
++          choice.current,
++          style: theme.textTheme.titleMedium?.copyWith(
++            color: theme.colorScheme.onSurfaceVariant,
++          ),
++        ),
++      ],
++    );
++  }
++}
++
++/// The manual GPU clock; applied when the slider is let go.
++class _GpuClockSlider extends StatefulWidget {
++  final GpuPerformance gpu;
++  const _GpuClockSlider({required this.gpu});
++
++  @override
++  State<_GpuClockSlider> createState() => _GpuClockSliderState();
++}
++
++class _GpuClockSliderState extends State<_GpuClockSlider> {
++  double? _dragging;
++
++  @override
++  Widget build(BuildContext context) {
++    final l10n = AppLocalizations.of(context)!;
++    final theme = Theme.of(context);
++    final gpu = widget.gpu;
++    final min = gpu.manualClockMin.toDouble();
++    final max = gpu.manualClockMax.toDouble();
++    final value = (_dragging ?? gpu.manualClock.toDouble()).clamp(min, max);
++    return Padding(
++      padding: const EdgeInsets.symmetric(horizontal: 20),
++      child: Row(
++        children: [
++          Expanded(
++            child: MechanixSlider(
++              key: const ValueKey('performance_gpu_clock'),
++              value: value,
++              min: min,
++              max: max,
++              size: MechanixSliderSize.medium,
++              showValueLabel: false,
++              onChanged: max > min
++                  ? (v) => setState(() => _dragging = v)
++                  : null,
++              onChangeEnd: (v) {
++                setState(() => _dragging = null);
++                context.read<PerformanceBloc>().add(GpuClockChanged(v.round()));
++              },
++            ),
++          ),
++          SizedBox(
++            width: 96,
++            child: Text(
++              l10n.performanceMhz(value.round()),
++              textAlign: TextAlign.end,
++              style: theme.textTheme.titleMedium?.copyWith(
++                color: theme.colorScheme.onSurfaceVariant,
++              ),
++            ),
++          ),
++        ],
++      ),
++    );
++  }
++}
+diff --git a/lib/features/settings_menu/presentation/screens/settings_menu_screen.dart b/lib/features/settings_menu/presentation/screens/settings_menu_screen.dart
+index eac2075..be9f2f8 100644
+--- a/lib/features/settings_menu/presentation/screens/settings_menu_screen.dart
++++ b/lib/features/settings_menu/presentation/screens/settings_menu_screen.dart
+@@ -16,6 +16,7 @@ import 'package:mechanix_settings/features/date_time/presentation/screens/date_t
+ import 'package:mechanix_settings/features/display/presentation/screens/display_screen.dart';
+ import 'package:mechanix_settings/features/battery/presentation/screens/battery_screen.dart';
+ import 'package:mechanix_settings/features/lighting/blocs/lighting_bloc.dart';
++import 'package:mechanix_settings/features/performance/blocs/performance_bloc.dart';
+ import 'package:mechanix_settings/l10n/app_localizations.dart';
+ 
+ class SettingsMenuScreen extends StatefulWidget {
+@@ -132,6 +133,20 @@ class SettingsMenuScreenState extends State<SettingsMenuScreen> {
+                       },
+                     ),
+ 
++                  if (context.select((PerformanceBloc b) => b.state.available))
++                    SectionItem(
++                      title: AppLocalizations.of(context)!.performance,
++                      titleStyle: Theme.of(context).textTheme.bodyLarge,
++                      leading: const Icon(
++                        Icons.speed,
++                        size: 24,
++                        color: AppColors.onSurfaceVariant,
++                      ),
++                      onTap: () {
++                        Navigator.of(context).pushNamed(AppRoutes.performance);
++                      },
++                    ),
++
+                   SectionItem(
+                     title: AppLocalizations.of(context)!.lockScreen,
+                     titleStyle: Theme.of(context).textTheme.bodyLarge,
+diff --git a/lib/l10n/app_en.arb b/lib/l10n/app_en.arb
+index 73b4114..8251bc5 100644
+--- a/lib/l10n/app_en.arb
++++ b/lib/l10n/app_en.arb
+@@ -745,6 +745,19 @@
+   "screenOffTwoMinutes": "2 minutes",
+   "screenOffFiveMinutes": "5 minutes",
+   "screenOffNever": "Never",
++  "performance": "Performance",
++  "performanceProfile": "Profile",
++  "performanceAdvanced": "Advanced",
++  "performanceCpuGovernor": "CPU governor",
++  "performanceCpuScheduler": "CPU scheduler",
++  "performanceManualGpuClock": "Manual GPU clock",
++  "performanceMhz": "{mhz} MHz",
++  "@performanceMhz": {
++    "placeholders": {
++      "mhz": {"type": "int"}
++    }
++  },
++  "performanceSetFailed": "Failed to change the performance setting.",
+   "lockScreen": "Lock screen",
+   "lockScreenPin": "PIN",
+   "lockScreenPinOff": "Off",
+diff --git a/lib/l10n/app_localizations.dart b/lib/l10n/app_localizations.dart
+index 6939db5..466a02a 100644
+--- a/lib/l10n/app_localizations.dart
++++ b/lib/l10n/app_localizations.dart
+@@ -2062,6 +2062,54 @@ abstract class AppLocalizations {
+   /// **'Never'**
+   String get screenOffNever;
+ 
++  /// No description provided for @performance.
++  ///
++  /// In en, this message translates to:
++  /// **'Performance'**
++  String get performance;
++
++  /// No description provided for @performanceProfile.
++  ///
++  /// In en, this message translates to:
++  /// **'Profile'**
++  String get performanceProfile;
++
++  /// No description provided for @performanceAdvanced.
++  ///
++  /// In en, this message translates to:
++  /// **'Advanced'**
++  String get performanceAdvanced;
++
++  /// No description provided for @performanceCpuGovernor.
++  ///
++  /// In en, this message translates to:
++  /// **'CPU governor'**
++  String get performanceCpuGovernor;
++
++  /// No description provided for @performanceCpuScheduler.
++  ///
++  /// In en, this message translates to:
++  /// **'CPU scheduler'**
++  String get performanceCpuScheduler;
++
++  /// No description provided for @performanceManualGpuClock.
++  ///
++  /// In en, this message translates to:
++  /// **'Manual GPU clock'**
++  String get performanceManualGpuClock;
++
++  /// No description provided for @performanceMhz.
++  ///
++  /// In en, this message translates to:
++  /// **'{mhz} MHz'**
++  String performanceMhz(int mhz);
++
++  /// No description provided for @performanceSetFailed.
++  ///
++  /// In en, this message translates to:
++  /// **'Failed to change the performance setting.'**
++  String get performanceSetFailed;
++
+   /// No description provided for @lockScreen.
+   ///
+   /// In en, this message translates to:
+diff --git a/lib/l10n/app_localizations_en.dart b/lib/l10n/app_localizations_en.dart
+index 3430f89..12e8714 100644
+--- a/lib/l10n/app_localizations_en.dart
++++ b/lib/l10n/app_localizations_en.dart
+@@ -1094,6 +1094,33 @@ class AppLocalizationsEn extends AppLocalizations {
+   @override
+   String get screenOffNever => 'Never';
+ 
++  @override
++  String get performance => 'Performance';
++
++  @override
++  String get performanceProfile => 'Profile';
++
++  @override
++  String get performanceAdvanced => 'Advanced';
++
++  @override
++  String get performanceCpuGovernor => 'CPU governor';
++
++  @override
++  String get performanceCpuScheduler => 'CPU scheduler';
++
++  @override
++  String get performanceManualGpuClock => 'Manual GPU clock';
++
++  @override
++  String performanceMhz(int mhz) {
++    return '$mhz MHz';
++  }
++
++  @override
++  String get performanceSetFailed =>
++      'Failed to change the performance setting.';
++
+   @override
+   String get lockScreen => 'Lock screen';
+ 
+diff --git a/lib/main.dart b/lib/main.dart
+index 6e83e14..575fec5 100644
+--- a/lib/main.dart
++++ b/lib/main.dart
+@@ -21,6 +21,7 @@ import 'package:mechanix_settings/features/sound/presentation/screens/sound_scre
+ import 'package:mechanix_settings/features/language/presentation/screens/language_screen.dart';
+ import 'package:mechanix_settings/features/lighting/presentation/screens/lighting_screen.dart';
+ import 'package:mechanix_settings/features/lock_screen/presentation/screens/lock_screen_screen.dart';
++import 'package:mechanix_settings/features/performance/presentation/screens/performance_screen.dart';
+ import 'package:mechanix_settings/l10n/app_localizations.dart';
+ import 'package:mechanix_settings/app_blocs.dart';
+ import 'package:mechanix_settings/app_repositories.dart';
+@@ -119,6 +120,7 @@ class MechanixSettingsApp extends StatelessWidget {
+             AppRoutes.language: (_) => const LanguageScreen(),
+             AppRoutes.lighting: (_) => const LightingScreen(),
+             AppRoutes.lockScreen: (_) => const LockScreenScreen(),
++            AppRoutes.performance: (_) => const PerformanceScreen(),
+           },
+         );
+       },
+diff --git a/test/features/performance/performance_bloc_test.dart b/test/features/performance/performance_bloc_test.dart
+new file mode 100644
+index 0000000..770a133
+--- /dev/null
++++ b/test/features/performance/performance_bloc_test.dart
+@@ -0,0 +1,116 @@
++import 'dart:async';
++
++import 'package:bloc_test/bloc_test.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:mechanix_settings/core/exceptions/performance_exceptions.dart';
++import 'package:mechanix_settings/features/performance/blocs/performance_bloc.dart';
++import 'package:mechanix_settings/features/performance/blocs/performance_event.dart';
++import 'package:mechanix_settings/features/performance/blocs/performance_state.dart';
++import 'package:mechanix_settings/features/performance/data/models/performance.dart';
++import 'package:mechanix_settings/features/performance/data/repositories/performance_repository.dart';
++import 'package:mocktail/mocktail.dart';
++
++class MockPerformanceRepository extends Mock implements PerformanceRepository {}
++
++void main() {
++  late MockPerformanceRepository repo;
++  late StreamController<void> changes;
++
++  const profile = Choice(available: ['Eco', 'Balanced'], current: 'Balanced');
++  const gpu = GpuPerformance(
++    level: Choice(available: ['auto', 'manual'], current: 'auto'),
++    manualClock: 680,
++    manualClockMin: 220,
++    manualClockMax: 680,
++  );
++  const device = Performance(profile: profile, gpu: gpu);
++  const ready = PerformanceState(loaded: true, performance: device);
++
++  setUp(() {
++    repo = MockPerformanceRepository();
++    changes = StreamController<void>.broadcast();
++    when(() => repo.read()).thenAnswer((_) async => device);
++    when(() => repo.changes()).thenAnswer((_) => changes.stream);
++  });
++  tearDown(() => changes.close());
++
++  blocTest<PerformanceBloc, PerformanceState>(
++    'loads what the device offers',
++    build: () => PerformanceBloc(repo),
++    act: (b) => b.add(const PerformanceStarted()),
++    expect: () => [ready],
++    verify: (b) => expect(b.state.available, isTrue),
++  );
++
++  test('a device without SteamOS Manager offers no page', () async {
++    when(() => repo.read()).thenAnswer((_) async => Performance.none);
++    final bloc = PerformanceBloc(repo)..add(const PerformanceStarted());
++    addTearDown(bloc.close);
++    await pumpEventQueue();
++    expect(bloc.state.loaded, isTrue);
++    expect(bloc.state.available, isFalse);
++  });
++
++  blocTest<PerformanceBloc, PerformanceState>(
++    'selects a profile at once',
++    build: () {
++      when(() => repo.setProfile('Eco')).thenAnswer((_) async {});
++      return PerformanceBloc(repo);
++    },
++    seed: () => ready,
++    act: (b) => b.add(const ProfileSelected('Eco')),
++    expect: () => [
++      ready.copyWith(
++        performance: device.copyWith(profile: profile.withCurrent('Eco')),
++      ),
++    ],
++  );
++
++  blocTest<PerformanceBloc, PerformanceState>(
++    'a refused write goes back and says so',
++    build: () {
++      when(
++        () => repo.setGpuLevel('manual'),
++      ).thenThrow(const SetPerformanceException('GPU performance level'));
++      return PerformanceBloc(repo);
++    },
++    seed: () => ready,
++    act: (b) => b.add(const GpuManualToggled(true)),
++    expect: () => [
++      ready.copyWith(
++        performance: device.copyWith(
++          gpu: gpu.copyWith(level: gpu.level.withCurrent('manual')),
++        ),
++      ),
++      ready.copyWith(failed: true),
++    ],
++  );
++
++  blocTest<PerformanceBloc, PerformanceState>(
++    'manual off goes back to auto',
++    build: () {
++      when(() => repo.setGpuLevel('auto')).thenAnswer((_) async {});
++      return PerformanceBloc(repo);
++    },
++    seed: () => ready.copyWith(
++      performance: device.copyWith(
++        gpu: gpu.copyWith(level: gpu.level.withCurrent('manual')),
++      ),
++    ),
++    act: (b) => b.add(const GpuManualToggled(false)),
++    expect: () => [ready],
++    verify: (_) => verify(() => repo.setGpuLevel('auto')).called(1),
++  );
++
++  test('follows changes made elsewhere', () async {
++    final bloc = PerformanceBloc(repo)..add(const PerformanceStarted());
++    addTearDown(bloc.close);
++    await pumpEventQueue();
++    when(() => repo.read()).thenAnswer(
++      (_) async => device.copyWith(profile: profile.withCurrent('Eco')),
++    );
++    changes.add(null);
++    await pumpEventQueue();
++    expect(bloc.state.performance.profile!.current, 'Eco');
++  });
++}
+diff --git a/test/features/performance/performance_screen_test.dart b/test/features/performance/performance_screen_test.dart
+new file mode 100644
+index 0000000..c8ff556
+--- /dev/null
++++ b/test/features/performance/performance_screen_test.dart
+@@ -0,0 +1,87 @@
++import 'package:bloc_test/bloc_test.dart';
++import 'package:flutter/material.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:mechanix_settings/features/performance/blocs/performance_bloc.dart';
++import 'package:mechanix_settings/features/performance/blocs/performance_event.dart';
++import 'package:mechanix_settings/features/performance/blocs/performance_state.dart';
++import 'package:mechanix_settings/features/performance/data/models/performance.dart';
++import 'package:mechanix_settings/features/performance/presentation/screens/performance_screen.dart';
++import 'package:mechanix_settings/l10n/app_localizations.dart';
++import 'package:mocktail/mocktail.dart';
++
++class MockPerformanceBloc extends MockBloc<PerformanceEvent, PerformanceState>
++    implements PerformanceBloc {}
++
++void main() {
++  late MockPerformanceBloc bloc;
++  late AppLocalizations l10n;
++
++  const gpu = GpuPerformance(
++    level: Choice(available: ['auto', 'manual'], current: 'auto'),
++    manualClock: 500,
++    manualClockMin: 220,
++    manualClockMax: 680,
++  );
++  const device = Performance(
++    profile: Choice(available: ['Eco', 'Balanced'], current: 'Balanced'),
++    cpuGovernor: Choice(available: ['schedutil'], current: 'schedutil'),
++    gpu: gpu,
++  );
++
++  setUp(() => bloc = MockPerformanceBloc());
++
++  Future<void> pump(WidgetTester tester, Performance p) async {
++    when(
++      () => bloc.state,
++    ).thenReturn(PerformanceState(loaded: true, performance: p));
++    await tester.pumpWidget(
++      MaterialApp(
++        localizationsDelegates: AppLocalizations.localizationsDelegates,
++        supportedLocales: AppLocalizations.supportedLocales,
++        home: BlocProvider<PerformanceBloc>.value(
++          value: bloc,
++          child: const PerformanceScreen(),
++        ),
++      ),
++    );
++    await tester.pumpAndSettle();
++    l10n = AppLocalizations.of(tester.element(find.byType(PerformanceScreen)))!;
++  }
++
++  testWidgets('shows the device\'s profiles and only what it has', (
++    tester,
++  ) async {
++    await pump(tester, device);
++    expect(find.text('Eco'), findsOneWidget);
++    expect(find.text('Balanced'), findsOneWidget);
++    expect(find.text(l10n.performanceCpuGovernor), findsOneWidget);
++    expect(find.text(l10n.performanceCpuScheduler), findsNothing);
++    expect(find.byKey(const ValueKey('performance_gpu_clock')), findsNothing);
++
++    await tester.tap(find.text('Eco'));
++    verify(() => bloc.add(const ProfileSelected('Eco'))).called(1);
++    await tester.tap(find.byKey(const ValueKey('performance_gpu_manual')));
++    verify(() => bloc.add(const GpuManualToggled(true))).called(1);
++  });
++
++  testWidgets('a manual GPU shows its clock', (tester) async {
++    await pump(
++      tester,
++      device.copyWith(
++        gpu: gpu.copyWith(level: gpu.level.withCurrent('manual')),
++      ),
++    );
++    expect(find.byKey(const ValueKey('performance_gpu_clock')), findsOneWidget);
++    expect(find.text(l10n.performanceMhz(500)), findsOneWidget);
++  });
++
++  testWidgets('the governor is picked in a sheet', (tester) async {
++    await pump(tester, device);
++    await tester.tap(find.byKey(const ValueKey('performance_cpu_governor')));
++    await tester.pumpAndSettle();
++    await tester.tap(find.byKey(const ValueKey('choice_schedutil')));
++    await tester.pumpAndSettle();
++    verify(() => bloc.add(const CpuGovernorSelected('schedutil'))).called(1);
++  });
++}
+diff --git a/test/features/performance/steamos_manager_service_test.dart b/test/features/performance/steamos_manager_service_test.dart
+new file mode 100644
+index 0000000..b7c5fcf
+--- /dev/null
++++ b/test/features/performance/steamos_manager_service_test.dart
+@@ -0,0 +1,105 @@
++import 'dart:io';
++
++import 'package:dbus/dbus.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:mechanix_settings/features/performance/data/services/steamos_manager_service.dart';
++
++/// SteamOS Manager with a profile, a CPU governor and a GPU, but no scheduler.
++class FakeManager extends DBusObject {
++  FakeManager() : super(DBusObjectPath(SteamOsManagerService.objectPath));
++
++  final props = <String, Map<String, DBusValue>>{
++    SteamOsManagerService.profileIface: {
++      'AvailablePerformanceProfiles': DBusArray.string([
++        'Eco',
++        'Balanced',
++        'Performance',
++      ]),
++      'PerformanceProfile': const DBusString('Balanced'),
++    },
++    SteamOsManagerService.cpuScalingIface: {
++      'AvailableCpuScalingGovernors': DBusArray.string([
++        'schedutil',
++        'performance',
++      ]),
++      'CpuScalingGovernor': const DBusString('schedutil'),
++    },
++    SteamOsManagerService.gpuIface: {
++      'AvailableGpuPerformanceLevels': DBusArray.string(['auto', 'manual']),
++      'GpuPerformanceLevel': const DBusString('auto'),
++      'ManualGpuClock': const DBusUint32(680),
++      'ManualGpuClockMin': const DBusUint32(220),
++      'ManualGpuClockMax': const DBusUint32(680),
++    },
++  };
++
++  @override
++  List<DBusIntrospectInterface> introspect() => [
++    for (final iface in props.keys) DBusIntrospectInterface(iface),
++  ];
++
++  @override
++  Future<DBusMethodResponse> getAllProperties(String interface) async =>
++      DBusGetAllPropertiesResponse(props[interface] ?? {});
++
++  @override
++  Future<DBusMethodResponse> setProperty(
++    String interface,
++    String name,
++    DBusValue value,
++  ) async {
++    props[interface]![name] = value;
++    await emitPropertiesChanged(interface, changedProperties: {name: value});
++    return DBusMethodSuccessResponse();
++  }
++}
++
++void main() {
++  late DBusClient server;
++  late FakeManager manager;
++  late SteamOsManagerService service;
++  late DBusAddress address;
++
++  setUp(() async {
++    final bus = DBusServer();
++    address = await bus.listenAddress(
++      DBusAddress.unix(dir: Directory.systemTemp),
++    );
++    addTearDown(bus.close);
++    server = DBusClient(address);
++    addTearDown(server.close);
++    await server.requestName(SteamOsManagerService.busName);
++    manager = FakeManager();
++    await server.registerObject(manager);
++    service = SteamOsManagerService(client: DBusClient(address));
++    addTearDown(service.close);
++  });
++
++  test('reads what the device offers, and only that', () async {
++    final p = await service.read();
++    expect(p.profile!.available, ['Eco', 'Balanced', 'Performance']);
++    expect(p.profile!.current, 'Balanced');
++    expect(p.cpuGovernor!.current, 'schedutil');
++    expect(p.cpuScheduler, isNull);
++    expect(p.gpu!.isManual, isFalse);
++    expect((p.gpu!.manualClockMin, p.gpu!.manualClockMax), (220, 680));
++  });
++
++  test('writes and hears its own changes', () async {
++    final changed = service.changes().first;
++    await service.setProfile('Eco');
++    await changed.timeout(const Duration(seconds: 5));
++    await service.setGpuClock(400);
++    final p = await service.read();
++    expect(p.profile!.current, 'Eco');
++    expect(p.gpu!.manualClock, 400);
++  });
++
++  test('offers nothing without SteamOS Manager', () async {
++    final lone = DBusClient(address);
++    await server.releaseName(SteamOsManagerService.busName);
++    final empty = await SteamOsManagerService(client: lone).read();
++    expect(empty.isEmpty, isTrue);
++    await lone.close();
++  });
++}
