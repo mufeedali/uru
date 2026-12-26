@@ -28,6 +28,8 @@
 2014-ASoC-codecs-lpass-tx-macro-fix-SWR_MIC10-11-routes-of-TX-SMIC-MUX0.patch
 # Crash log of a suspend that never comes back.
 2022-pstore-ram-accept-a-dynamically-allocated-reserved-memory-region.patch
+# Backlight power changes reach userspace (the LED service follows the display).
+2028-backlight-send-a-change-uevent-when-the-power-state-changes.patch
 
 # --- sm8550 ---
 2010-pinctrl-qcom-sm8550-lpass-lpi-force-runtime-suspend-across-system-sleep.patch

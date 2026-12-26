@@ -1,0 +1,129 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mufeed Ali <me@mufeed.dev>
+Date: Sat, 26 Dec 2026 12:31:53 +0530
+Subject: [PATCH] backlight: send a change uevent when the power state changes
+
+A brightness write sends a change uevent, but a panel switching its backlight on or off
+(backlight_enable()/backlight_disable()) or a bl_power write did not. Anything following the
+display from userspace (the RP6's LED service scales the stick lights with it) then could not see
+the display go dark or come back, and kept whatever it last read.
+
+Uru: the RP6 lock screen turns the panel off before suspend; after resume the LEDs stayed off.
+---
+ drivers/video/backlight/backlight.c | 26 ++++++++++++++++++++++++--
+ include/linux/backlight.h           | 23 +++++++++++++++++++++--
+ 2 files changed, 45 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/video/backlight/backlight.c b/drivers/video/backlight/backlight.c
+index a22d0bbb6..98f711e2c 100644
+--- a/drivers/video/backlight/backlight.c
++++ b/drivers/video/backlight/backlight.c
+@@ -134,6 +134,23 @@ static void backlight_generate_event(struct backlight_device *bd,
+ 	sysfs_notify(&bd->dev.kobj, NULL, "actual_brightness");
+ }
+ 
++/**
++ * backlight_notify_power - tell userspace the backlight's power state changed
++ * @bd: the backlight device
++ *
++ * Brightness writes send a change uevent; a panel switching its backlight on or off
++ * (backlight_enable()/backlight_disable()) or a bl_power write did not, so anything
++ * following the backlight could not see the display going dark or coming back.
++ */
++void backlight_notify_power(struct backlight_device *bd)
++{
++	char *envp[] = { "SOURCE=power", NULL };
++
++	kobject_uevent_env(&bd->dev.kobj, KOBJ_CHANGE, envp);
++	sysfs_notify(&bd->dev.kobj, NULL, "bl_power");
++}
++EXPORT_SYMBOL(backlight_notify_power);
++
+ static ssize_t bl_power_show(struct device *dev, struct device_attribute *attr,
+ 		char *buf)
+ {
+@@ -148,6 +165,7 @@ static ssize_t bl_power_store(struct device *dev, struct device_attribute *attr,
+ 	int rc;
+ 	struct backlight_device *bd = to_backlight_device(dev);
+ 	unsigned long power, old_power;
++	bool changed = false;
+ 
+ 	rc = kstrtoul(buf, 0, &power);
+ 	if (rc)
+@@ -161,15 +179,19 @@ static ssize_t bl_power_store(struct device *dev, struct device_attribute *attr,
+ 			old_power = bd->props.power;
+ 			bd->props.power = power;
+ 			rc = backlight_update_status(bd);
+-			if (rc)
++			if (rc) {
+ 				bd->props.power = old_power;
+-			else
++			} else {
+ 				rc = count;
++				changed = true;
++			}
+ 		} else {
+ 			rc = count;
+ 		}
+ 	}
+ 	mutex_unlock(&bd->ops_lock);
++	if (changed)
++		backlight_notify_power(bd);
+ 
+ 	return rc;
+ }
+diff --git a/include/linux/backlight.h b/include/linux/backlight.h
+index f29a9ef10..fdc4d07ce 100644
+--- a/include/linux/backlight.h
++++ b/include/linux/backlight.h
+@@ -312,15 +312,28 @@ static inline int backlight_update_status(struct backlight_device *bd)
+  * backlight_enable - Enable backlight
+  * @bd: the backlight device to enable
+  */
++#if IS_REACHABLE(CONFIG_BACKLIGHT_CLASS_DEVICE)
++void backlight_notify_power(struct backlight_device *bd);
++#else
++static inline void backlight_notify_power(struct backlight_device *bd)
++{ }
++#endif
++
+ static inline int backlight_enable(struct backlight_device *bd)
+ {
++	int old_power, ret;
++
+ 	if (!bd)
+ 		return 0;
+ 
++	old_power = bd->props.power;
+ 	bd->props.power = BACKLIGHT_POWER_ON;
+ 	bd->props.state &= ~BL_CORE_FBBLANK;
+ 
+-	return backlight_update_status(bd);
++	ret = backlight_update_status(bd);
++	if (!ret && old_power != bd->props.power)
++		backlight_notify_power(bd);
++	return ret;
+ }
+ 
+ /**
+@@ -329,13 +342,19 @@ static inline int backlight_enable(struct backlight_device *bd)
+  */
+ static inline int backlight_disable(struct backlight_device *bd)
+ {
++	int old_power, ret;
++
+ 	if (!bd)
+ 		return 0;
+ 
++	old_power = bd->props.power;
+ 	bd->props.power = BACKLIGHT_POWER_OFF;
+ 	bd->props.state |= BL_CORE_FBBLANK;
+ 
+-	return backlight_update_status(bd);
++	ret = backlight_update_status(bd);
++	if (!ret && old_power != bd->props.power)
++		backlight_notify_power(bd);
++	return ret;
+ }
+ 
+ /**
