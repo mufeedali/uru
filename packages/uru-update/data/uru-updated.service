@@ -1,0 +1,13 @@
+[Unit]
+Description=OS update service
+Documentation=file:///usr/share/doc/uru-update/README.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=dbus
+BusName=dev.mufeed.Uru.Update1
+ExecStart=/usr/libexec/uru/uru-updated
+StateDirectory=uru-update
+# bootc deploys the new image as root; where SELinux runs, it needs to be unconfined.
+SELinuxContext=-system_u:system_r:unconfined_t:s0

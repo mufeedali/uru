@@ -1,0 +1,39 @@
+name: uru-update
+arch: "${PKG_ARCH}"
+platform: linux
+version: "${PKG_VERSION}"
+release: "${PKG_RELEASE}"
+section: utils
+priority: optional
+maintainer: "Uru"
+description: OS update service for bootc hosts (check, update, channels, rollback over D-Bus)
+homepage: https://github.com/mufeedali/uru
+
+overrides:
+  rpm:
+    depends:
+      - bootc
+      - skopeo
+
+contents:
+  - src: ./target/aarch64-unknown-linux-gnu/release/uru-updated
+    dst: /usr/libexec/uru/uru-updated
+    file_info: {mode: 0755}
+  - src: ./data/uru-updated.service
+    dst: /usr/lib/systemd/system/uru-updated.service
+    file_info: {mode: 0644}
+  - src: ./data/dev.mufeed.Uru.Update1.conf
+    dst: /usr/share/dbus-1/system.d/dev.mufeed.Uru.Update1.conf
+    file_info: {mode: 0644}
+  - src: ./data/dev.mufeed.Uru.Update1.service
+    dst: /usr/share/dbus-1/system-services/dev.mufeed.Uru.Update1.service
+    file_info: {mode: 0644}
+  - src: ./data/dev.mufeed.Uru.update.policy
+    dst: /usr/share/polkit-1/actions/dev.mufeed.Uru.update.policy
+    file_info: {mode: 0644}
+  - src: ./data/channels.toml
+    dst: /usr/share/uru-update/channels.toml
+    file_info: {mode: 0644}
+  - src: ./README.md
+    dst: /usr/share/doc/uru-update/README.md
+    file_info: {mode: 0644}

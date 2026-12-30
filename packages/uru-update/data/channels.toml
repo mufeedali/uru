@@ -1,0 +1,4 @@
+# The image tags this OS publishes. /etc/uru-update/channels.toml replaces this file.
+[[channel]]
+tag = "testing"
+name = "Testing"

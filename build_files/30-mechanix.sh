@@ -16,6 +16,7 @@ dnf5 -y install --setopt=install_weak_deps=False \
     /packages/audio-topology/*.rpm \
     /packages/iwd/*.rpm \
     /packages/uru-leds/*.rpm \
+    /packages/uru-update/*.rpm \
     /packages/usb-signaller/*.rpm \
     /packages/iio-sensor-proxy/*.rpm
 

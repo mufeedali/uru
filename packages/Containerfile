@@ -180,6 +180,14 @@ RUN bash /build/packages/uru-leds/build.sh
 FROM scratch AS uru-leds
 COPY --from=uru-leds-build /work/out/ /
 
+# uru-update (OS update service; in-tree Rust source)
+FROM rust-base AS uru-update-build
+COPY uru-update /build/packages/uru-update
+RUN bash /build/packages/uru-update/build.sh
+
+FROM scratch AS uru-update
+COPY --from=uru-update-build /work/out/ /
+
 # mechanix-settings (Dhanish's feat/nm + uru/patches; replaces Mecha's canary RPM)
 FROM nfpm-base AS mechanix-settings-build
 COPY mechanix-settings /build/packages/mechanix-settings
