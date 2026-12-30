@@ -1,0 +1,1294 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mufeed Ali <me@mufeed.dev>
+Date: Thu, 31 Dec 2026 00:29:31 +0530
+Subject: [PATCH] feat(updates): OS updates page
+
+An Updates page on the device's OS update service (system bus): the running version, checking for
+an update, downloading and installing it with its progress, restarting to finish, the channel to
+follow when more than one is offered, and going back to the previous version. The menu shows it
+only where the service exists; changes made elsewhere are followed.
+---
+ lib/app_blocs.dart                            |   9 +
+ lib/app_repositories.dart                     |   4 +
+ lib/core/constants/app_routes.dart            |   1 +
+ .../screens/settings_menu_screen.dart         |  15 +
+ lib/features/updates/blocs/updates_bloc.dart  | 123 ++++++++
+ lib/features/updates/data/update_service.dart | 118 ++++++++
+ lib/features/updates/data/updates.dart        |  65 +++++
+ .../updates/data/updates_repository.dart      |  57 ++++
+ .../updates/presentation/updates_screen.dart  | 206 +++++++++++++
+ lib/l10n/app_en.arb                           |  41 +++
+ lib/l10n/app_localizations.dart               | 126 ++++++++
+ lib/l10n/app_localizations_en.dart            |  72 +++++
+ lib/main.dart                                 |   2 +
+ test/features/updates/updates_test.dart       | 272 ++++++++++++++++++
+ 14 files changed, 1111 insertions(+)
+ create mode 100644 lib/features/updates/blocs/updates_bloc.dart
+ create mode 100644 lib/features/updates/data/update_service.dart
+ create mode 100644 lib/features/updates/data/updates.dart
+ create mode 100644 lib/features/updates/data/updates_repository.dart
+ create mode 100644 lib/features/updates/presentation/updates_screen.dart
+ create mode 100644 test/features/updates/updates_test.dart
+
+diff --git a/lib/app_blocs.dart b/lib/app_blocs.dart
+index 2782706..0bcd620 100644
+--- a/lib/app_blocs.dart
++++ b/lib/app_blocs.dart
+@@ -29,6 +29,8 @@ import 'package:mechanix_settings/features/developer/blocs/developer_bloc.dart';
+ import 'package:mechanix_settings/features/developer/data/repositories/developer_repository.dart';
+ import 'package:mechanix_settings/features/sleep/blocs/sleep_bloc.dart';
+ import 'package:mechanix_settings/features/sleep/data/sleep_repository.dart';
++import 'package:mechanix_settings/features/updates/blocs/updates_bloc.dart';
++import 'package:mechanix_settings/features/updates/data/updates_repository.dart';
+ import 'package:mechanix_settings/features/performance/blocs/performance_bloc.dart';
+ import 'package:mechanix_settings/features/performance/blocs/performance_event.dart';
+ import 'package:mechanix_settings/features/performance/data/repositories/performance_repository.dart';
+@@ -125,6 +127,13 @@ class AppBlocs extends StatelessWidget {
+               SleepBloc(context.read<SleepRepository>())
+                 ..add(const SleepStarted()),
+         ),
++        // Not lazy: the settings menu shows Updates only where there is an update service.
++        BlocProvider<UpdatesBloc>(
++          lazy: false,
++          create: (context) =>
++              UpdatesBloc(context.read<UpdatesRepository>())
++                ..add(const UpdatesStarted()),
++        ),
+         BlocProvider<LockScreenBloc>(
+           create: (context) =>
+               LockScreenBloc(context.read<LockScreenRepository>())
+diff --git a/lib/app_repositories.dart b/lib/app_repositories.dart
+index 1f7e9a1..ee3fadc 100644
+--- a/lib/app_repositories.dart
++++ b/lib/app_repositories.dart
+@@ -19,6 +19,7 @@ import 'package:mechanix_settings/features/controller/data/repositories/controll
+ import 'package:mechanix_settings/features/controller/data/repositories/controller_repository_impl.dart';
+ import 'package:mechanix_settings/features/developer/data/repositories/developer_repository.dart';
+ import 'package:mechanix_settings/features/sleep/data/sleep_repository.dart';
++import 'package:mechanix_settings/features/updates/data/updates_repository.dart';
+ import 'package:mechanix_settings/features/performance/data/repositories/performance_repository.dart';
+ import 'package:mechanix_settings/features/performance/data/repositories/performance_repository_impl.dart';
+ import 'package:mechanix_settings/features/language/data/repositories/language_repository_impl.dart';
+@@ -79,6 +80,9 @@ class AppRepositories extends StatelessWidget {
+         RepositoryProvider<SleepRepository>(
+           create: (_) => SleepRepositoryImpl(),
+         ),
++        RepositoryProvider<UpdatesRepository>(
++          create: (_) => UpdatesRepositoryImpl(),
++        ),
+       ],
+       child: child,
+     );
+diff --git a/lib/core/constants/app_routes.dart b/lib/core/constants/app_routes.dart
+index d236746..aabf8bb 100644
+--- a/lib/core/constants/app_routes.dart
++++ b/lib/core/constants/app_routes.dart
+@@ -11,5 +11,6 @@ class AppRoutes {
+   static const controller = '/controller';
+   static const developer = '/developer';
+   static const sleep = '/sleep';
++  static const updates = '/updates';
+ }
+ 
+diff --git a/lib/features/settings_menu/presentation/screens/settings_menu_screen.dart b/lib/features/settings_menu/presentation/screens/settings_menu_screen.dart
+index bc44c9b..8c52e7d 100644
+--- a/lib/features/settings_menu/presentation/screens/settings_menu_screen.dart
++++ b/lib/features/settings_menu/presentation/screens/settings_menu_screen.dart
+@@ -18,6 +18,7 @@ import 'package:mechanix_settings/features/battery/presentation/screens/battery_
+ import 'package:mechanix_settings/features/lighting/blocs/lighting_bloc.dart';
+ import 'package:mechanix_settings/features/controller/blocs/controller_bloc.dart';
+ import 'package:mechanix_settings/features/performance/blocs/performance_bloc.dart';
++import 'package:mechanix_settings/features/updates/blocs/updates_bloc.dart';
+ import 'package:mechanix_settings/l10n/app_localizations.dart';
+ 
+ class SettingsMenuScreen extends StatefulWidget {
+@@ -259,6 +260,20 @@ class SettingsMenuScreenState extends State<SettingsMenuScreen> {
+                     },
+                   ),
+ 
++                  if (context.select((UpdatesBloc b) => b.state.available))
++                    SectionItem(
++                      title: AppLocalizations.of(context)!.updates,
++                      titleStyle: Theme.of(context).textTheme.bodyLarge,
++                      leading: const Icon(
++                        Icons.system_update_outlined,
++                        size: 24,
++                        color: AppColors.onSurfaceVariant,
++                      ),
++                      onTap: () {
++                        Navigator.of(context).pushNamed(AppRoutes.updates);
++                      },
++                    ),
++
+                   SectionItem(
+                     title: AppLocalizations.of(context)!.developer,
+                     titleStyle: Theme.of(context).textTheme.bodyLarge,
+diff --git a/lib/features/updates/blocs/updates_bloc.dart b/lib/features/updates/blocs/updates_bloc.dart
+new file mode 100644
+index 0000000..a5f9dd9
+--- /dev/null
++++ b/lib/features/updates/blocs/updates_bloc.dart
+@@ -0,0 +1,123 @@
++import 'package:equatable/equatable.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
++import 'package:mechanix_settings/core/utils/app_logger.dart';
++import 'package:mechanix_settings/features/updates/data/update_service.dart';
++import 'package:mechanix_settings/features/updates/data/updates.dart';
++import 'package:mechanix_settings/features/updates/data/updates_repository.dart';
++
++sealed class UpdatesEvent extends Equatable {
++  const UpdatesEvent();
++
++  @override
++  List<Object?> get props => [];
++}
++
++class UpdatesStarted extends UpdatesEvent {
++  const UpdatesStarted();
++}
++
++class UpdatesCheckRequested extends UpdatesEvent {
++  const UpdatesCheckRequested();
++}
++
++class UpdatesInstallRequested extends UpdatesEvent {
++  const UpdatesInstallRequested();
++}
++
++class UpdatesChannelSelected extends UpdatesEvent {
++  final String tag;
++  const UpdatesChannelSelected(this.tag);
++
++  @override
++  List<Object?> get props => [tag];
++}
++
++class UpdatesRollbackRequested extends UpdatesEvent {
++  const UpdatesRollbackRequested();
++}
++
++class UpdatesRestartRequested extends UpdatesEvent {
++  const UpdatesRestartRequested();
++}
++
++class UpdatesState extends Equatable {
++  final bool loaded;
++
++  /// Null without an update service.
++  final Updates? updates;
++
++  /// The last action's failure, shown once.
++  final UpdateError? error;
++  final String errorMessage;
++
++  const UpdatesState({
++    this.loaded = false,
++    this.updates,
++    this.error,
++    this.errorMessage = '',
++  });
++
++  bool get available => loaded && updates != null;
++
++  UpdatesState copyWith({
++    bool? loaded,
++    Updates? updates,
++    UpdateError? error,
++    String errorMessage = '',
++  }) => UpdatesState(
++    loaded: loaded ?? this.loaded,
++    updates: updates ?? this.updates,
++    error: error,
++    errorMessage: errorMessage,
++  );
++
++  @override
++  List<Object?> get props => [loaded, updates, error, errorMessage];
++}
++
++class UpdatesBloc extends Bloc<UpdatesEvent, UpdatesState> {
++  final UpdatesRepository _repository;
++
++  UpdatesBloc(this._repository) : super(const UpdatesState()) {
++    on<UpdatesStarted>(_onStarted);
++    on<UpdatesCheckRequested>((e, emit) => _act(emit, _repository.check));
++    on<UpdatesInstallRequested>((e, emit) => _act(emit, _repository.update));
++    on<UpdatesChannelSelected>(
++      (e, emit) => _act(emit, () => _repository.setChannel(e.tag)),
++    );
++    on<UpdatesRollbackRequested>((e, emit) => _act(emit, _repository.rollback));
++    on<UpdatesRestartRequested>((e, emit) => _act(emit, _repository.restart));
++  }
++
++  Future<void> _onStarted(
++    UpdatesStarted event,
++    Emitter<UpdatesState> emit,
++  ) async {
++    final updates = await _repository.read();
++    emit(UpdatesState(loaded: true, updates: updates));
++    if (updates == null) return;
++    await emit.onEach<void>(
++      _repository.changes(),
++      onData: (_) async {
++        // Await before reading state, which may change meanwhile.
++        final updates = await _repository.read();
++        if (updates != null) emit(state.copyWith(updates: updates));
++      },
++      onError: (e, stack) =>
++          AppLogger.e("UpdatesBloc: changes", error: e, stack: stack),
++    );
++  }
++
++  Future<void> _act(
++    Emitter<UpdatesState> emit,
++    Future<void> Function() action,
++  ) async {
++    try {
++      await action();
++    } on UpdateException catch (e) {
++      emit(state.copyWith(error: e.error, errorMessage: e.message));
++    }
++    final updates = await _repository.read();
++    if (updates != null) emit(state.copyWith(updates: updates));
++  }
++}
+diff --git a/lib/features/updates/data/update_service.dart b/lib/features/updates/data/update_service.dart
+new file mode 100644
+index 0000000..badd38d
+--- /dev/null
++++ b/lib/features/updates/data/update_service.dart
+@@ -0,0 +1,118 @@
++import 'package:dbus/dbus.dart';
++import 'package:mechanix_settings/features/updates/data/updates.dart';
++
++/// Why an update action didn't happen.
++enum UpdateError { notAuthorized, busy, failed }
++
++class UpdateException implements Exception {
++  final UpdateError error;
++  final String message;
++  const UpdateException(this.error, [this.message = '']);
++}
++
++/// The OS update service on the system bus, and logind for the restart.
++class UpdateService {
++  static const String busName = 'dev.mufeed.Uru.Update1';
++  static const String objectPath = '/dev/mufeed/Uru/Update1';
++  static const String interface = 'dev.mufeed.Uru.Update1';
++
++  final DBusClient _bus;
++  UpdateService(this._bus);
++
++  DBusRemoteObject get _remote =>
++      DBusRemoteObject(_bus, name: busName, path: DBusObjectPath(objectPath));
++
++  /// Everything it reports; null without the service.
++  Future<Updates?> read() async {
++    final Map<String, DBusValue> p;
++    try {
++      p = await _remote.getAllProperties(interface);
++    } on DBusServiceUnknownException {
++      return null;
++    }
++    String s(String k) => (p[k] as DBusString?)?.value ?? '';
++    bool b(String k) => (p[k] as DBusBoolean?)?.value ?? false;
++    final checked = (p['LastChecked'] as DBusUint64?)?.value ?? 0;
++    final channels = p['Channels'] is DBusArray
++        ? [
++            for (final c in (p['Channels'] as DBusArray).children)
++              if (c is DBusStruct && c.children.length == 2)
++                (c.children[0].asString(), c.children[1].asString()),
++          ]
++        : <(String, String)>[];
++    return Updates(
++      state: s('State').isEmpty ? 'idle' : s('State'),
++      progress: (p['Progress'] as DBusDouble?)?.value ?? 0,
++      phase: s('Phase'),
++      channel: s('Channel'),
++      channels: channels,
++      bootedVersion: s('BootedVersion'),
++      stagedVersion: s('StagedVersion'),
++      rollbackVersion: s('RollbackVersion'),
++      rollbackQueued: b('RollbackQueued'),
++      updateAvailable: b('UpdateAvailable'),
++      availableVersion: s('AvailableVersion'),
++      lastChecked: checked == 0
++          ? null
++          : DateTime.fromMillisecondsSinceEpoch(checked * 1000),
++      lastError: s('LastError'),
++    );
++  }
++
++  Future<void> _call(
++    String method, [
++    List<DBusValue> args = const [],
++    DBusSignature? reply,
++  ]) async {
++    try {
++      await _remote.callMethod(
++        interface,
++        method,
++        args,
++        replySignature: reply ?? DBusSignature.empty,
++        allowInteractiveAuthorization: true,
++      );
++    } on DBusAccessDeniedException {
++      throw const UpdateException(UpdateError.notAuthorized);
++    } on DBusMethodResponseException catch (e) {
++      final message = e.response.values.isNotEmpty
++          ? e.response.values.first.asString()
++          : e.errorName;
++      throw UpdateException(
++        message.startsWith('busy') ? UpdateError.busy : UpdateError.failed,
++        message,
++      );
++    }
++  }
++
++  Future<void> check() => _call('Check', const [], DBusSignature('bs'));
++  Future<void> update() => _call('Update');
++  Future<void> setChannel(String tag) => _call('SetChannel', [DBusString(tag)]);
++  Future<void> rollback() => _call('Rollback');
++
++  /// Restarts the device, through logind.
++  Future<void> restart() async {
++    try {
++      await DBusRemoteObject(
++        _bus,
++        name: 'org.freedesktop.login1',
++        path: DBusObjectPath('/org/freedesktop/login1'),
++      ).callMethod(
++        'org.freedesktop.login1.Manager',
++        'Reboot',
++        [const DBusBoolean(true)],
++        replySignature: DBusSignature.empty,
++        allowInteractiveAuthorization: true,
++      );
++    } on DBusAccessDeniedException {
++      throw const UpdateException(UpdateError.notAuthorized);
++    } on DBusMethodResponseException catch (e) {
++      throw UpdateException(UpdateError.failed, e.errorName);
++    }
++  }
++
++  /// Fires when anything it reports changes, or an operation finishes.
++  Stream<void> changes() => _remote.propertiesChanged
++      .where((s) => s.propertiesInterface == interface)
++      .map((_) {});
++}
+diff --git a/lib/features/updates/data/updates.dart b/lib/features/updates/data/updates.dart
+new file mode 100644
+index 0000000..59510f1
+--- /dev/null
++++ b/lib/features/updates/data/updates.dart
+@@ -0,0 +1,65 @@
++import 'package:equatable/equatable.dart';
++
++/// What the update service reports.
++class Updates extends Equatable {
++  /// `idle`, `checking`, `updating` or `rolling-back`.
++  final String state;
++  final double progress;
++
++  /// `downloading`, `importing` or `staging`, during an update.
++  final String phase;
++  final String channel;
++
++  /// Tag and name of each channel offered.
++  final List<(String, String)> channels;
++  final String bootedVersion;
++
++  /// Downloaded, taking over at the next restart; empty if none.
++  final String stagedVersion;
++  final String rollbackVersion;
++  final bool rollbackQueued;
++  final bool updateAvailable;
++  final String availableVersion;
++
++  /// The last check; null for never.
++  final DateTime? lastChecked;
++  final String lastError;
++
++  const Updates({
++    this.state = 'idle',
++    this.progress = 0,
++    this.phase = '',
++    this.channel = '',
++    this.channels = const [],
++    this.bootedVersion = '',
++    this.stagedVersion = '',
++    this.rollbackVersion = '',
++    this.rollbackQueued = false,
++    this.updateAvailable = false,
++    this.availableVersion = '',
++    this.lastChecked,
++    this.lastError = '',
++  });
++
++  bool get busy => state != 'idle';
++
++  /// A restart applies something: a staged update or a queued rollback.
++  bool get restartPending => stagedVersion.isNotEmpty || rollbackQueued;
++
++  @override
++  List<Object?> get props => [
++    state,
++    progress,
++    phase,
++    channel,
++    channels,
++    bootedVersion,
++    stagedVersion,
++    rollbackVersion,
++    rollbackQueued,
++    updateAvailable,
++    availableVersion,
++    lastChecked,
++    lastError,
++  ];
++}
+diff --git a/lib/features/updates/data/updates_repository.dart b/lib/features/updates/data/updates_repository.dart
+new file mode 100644
+index 0000000..c1b92a2
+--- /dev/null
++++ b/lib/features/updates/data/updates_repository.dart
+@@ -0,0 +1,57 @@
++import 'package:dbus/dbus.dart';
++import 'package:mechanix_settings/core/utils/app_logger.dart';
++import 'package:mechanix_settings/features/updates/data/update_service.dart';
++import 'package:mechanix_settings/features/updates/data/updates.dart';
++
++abstract class UpdatesRepository {
++  /// What the update service reports; null without one.
++  Future<Updates?> read();
++  Future<void> check();
++  Future<void> update();
++  Future<void> setChannel(String tag);
++  Future<void> rollback();
++  Future<void> restart();
++  Stream<void> changes();
++  Future<void> close();
++}
++
++class UpdatesRepositoryImpl implements UpdatesRepository {
++  final DBusClient _bus;
++  final UpdateService _service;
++
++  UpdatesRepositoryImpl._(this._bus) : _service = UpdateService(_bus);
++
++  factory UpdatesRepositoryImpl({DBusClient? bus}) =>
++      UpdatesRepositoryImpl._(bus ?? DBusClient.system());
++
++  @override
++  Future<Updates?> read() async {
++    try {
++      return await _service.read();
++    } catch (e, stack) {
++      AppLogger.e("Failed to read the update service", error: e, stack: stack);
++      return null;
++    }
++  }
++
++  @override
++  Future<void> check() => _service.check();
++
++  @override
++  Future<void> update() => _service.update();
++
++  @override
++  Future<void> setChannel(String tag) => _service.setChannel(tag);
++
++  @override
++  Future<void> rollback() => _service.rollback();
++
++  @override
++  Future<void> restart() => _service.restart();
++
++  @override
++  Stream<void> changes() => _service.changes();
++
++  @override
++  Future<void> close() => _bus.close();
++}
+diff --git a/lib/features/updates/presentation/updates_screen.dart b/lib/features/updates/presentation/updates_screen.dart
+new file mode 100644
+index 0000000..e86eb65
+--- /dev/null
++++ b/lib/features/updates/presentation/updates_screen.dart
+@@ -0,0 +1,206 @@
++import 'package:flutter/material.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
++import 'package:mechanix_settings/core/constants/icons.dart';
++import 'package:mechanix_settings/core/widgets/selection_sheet.dart';
++import 'package:mechanix_settings/features/updates/blocs/updates_bloc.dart';
++import 'package:mechanix_settings/features/updates/data/update_service.dart';
++import 'package:mechanix_settings/features/updates/data/updates.dart';
++import 'package:mechanix_settings/l10n/app_localizations.dart';
++import 'package:widgets/widgets.dart';
++
++const _tilePadding = EdgeInsets.symmetric(vertical: 18, horizontal: 24);
++
++class UpdatesScreen extends StatelessWidget {
++  const UpdatesScreen({super.key});
++
++  /// One line on where things stand.
++  static String status(AppLocalizations l10n, Updates u) {
++    if (u.state == 'checking') return l10n.updatesChecking;
++    if (u.state == 'updating') {
++      return switch (u.phase) {
++        'importing' || 'staging' => l10n.updatesInstalling,
++        _ => l10n.updatesDownloading,
++      };
++    }
++    if (u.state == 'rolling-back') return l10n.updatesRollingBack;
++    if (u.rollbackQueued) return l10n.updatesRollbackReady(u.rollbackVersion);
++    if (u.stagedVersion.isNotEmpty) return l10n.updatesReady(u.stagedVersion);
++    if (u.updateAvailable) {
++      return u.availableVersion.isEmpty
++          ? l10n.updatesAvailable
++          : l10n.updatesAvailableVersion(u.availableVersion);
++    }
++    if (u.lastChecked == null) return l10n.updatesNotChecked;
++    return l10n.updatesUpToDate;
++  }
++
++  void _pickChannel(BuildContext context, Updates u) {
++    final l10n = AppLocalizations.of(context)!;
++    final bloc = context.read<UpdatesBloc>();
++    MechanixBottomSheet.showModal<void>(
++      context: context,
++      showDragHandle: true,
++      builder: (sheet) => SelectionSheet(
++        title: l10n.updatesChannel,
++        message: l10n.updatesChannelHint,
++        options: [
++          for (final (tag, name) in u.channels)
++            SelectionOption(
++              key: ValueKey('channel_$tag'),
++              label: name,
++              isSelected: tag == u.channel,
++              onSelect: () {
++                bloc.add(UpdatesChannelSelected(tag));
++                Navigator.of(sheet).pop();
++              },
++            ),
++        ],
++      ),
++    );
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    final l10n = AppLocalizations.of(context)!;
++    final theme = Theme.of(context);
++    final muted = theme.textTheme.bodyMedium?.copyWith(
++      color: theme.colorScheme.onSurfaceVariant,
++    );
++
++    return BlocListener<UpdatesBloc, UpdatesState>(
++      listenWhen: (a, b) => b.error != null && a.error != b.error,
++      listener: (context, state) => ScaffoldMessenger.of(context).showSnackBar(
++        SnackBar(
++          content: Text(switch (state.error!) {
++            UpdateError.notAuthorized => l10n.updatesNotAuthorized,
++            UpdateError.busy => l10n.updatesBusy,
++            UpdateError.failed =>
++              state.errorMessage.isEmpty
++                  ? l10n.updatesFailed
++                  : state.errorMessage,
++          }),
++        ),
++      ),
++      child: Scaffold(
++        backgroundColor: theme.colorScheme.surfaceContainerLowest,
++        appBar: MechanixAppBar.small(
++          primary: false,
++          leading: MechanixIconButton.standard(
++            size: IconButtonSize.small,
++            icon: ImageIcon(
++              const AssetImage(SettingIcons.back),
++              color: theme.colorScheme.onSurface,
++            ),
++            onPressed: () => Navigator.pop(context),
++          ),
++          titleSpacing: 0,
++          leadingWidth: 48,
++          title: Text(
++            l10n.updates.toUpperCase(),
++            style: theme.textTheme.headlineSmall!.copyWith(
++              color: theme.colorScheme.onSurface,
++            ),
++          ),
++          backgroundColor: Colors.transparent,
++        ),
++        body: BlocBuilder<UpdatesBloc, UpdatesState>(
++          builder: (context, state) {
++            final u = state.updates;
++            if (u == null) {
++              return const Center(child: CircularProgressIndicator());
++            }
++            final bloc = context.read<UpdatesBloc>();
++            final channelName = u.channels
++                .where((c) => c.$1 == u.channel)
++                .map((c) => c.$2)
++                .firstOrNull;
++            return SingleChildScrollView(
++              child: Column(
++                spacing: 8,
++                crossAxisAlignment: CrossAxisAlignment.start,
++                children: [
++                  MechanixListTile(
++                    contentPadding: _tilePadding,
++                    labelText: l10n.updatesVersion,
++                    trailingWidgets: [
++                      Text(u.bootedVersion, style: theme.textTheme.titleMedium),
++                    ],
++                  ),
++                  Padding(
++                    padding: const EdgeInsets.symmetric(horizontal: 24),
++                    child: Text(
++                      status(l10n, u),
++                      key: const ValueKey('updates_status'),
++                      style: theme.textTheme.titleMedium,
++                    ),
++                  ),
++                  if (u.state == 'updating')
++                    Padding(
++                      padding: const EdgeInsets.symmetric(horizontal: 24),
++                      child: LinearProgressIndicator(value: u.progress),
++                    ),
++                  if (u.restartPending)
++                    MechanixListTile(
++                      key: const ValueKey('updates_restart'),
++                      contentPadding: _tilePadding,
++                      labelText: l10n.updatesRestart,
++                      onTap: () => bloc.add(const UpdatesRestartRequested()),
++                    )
++                  else if (u.updateAvailable)
++                    MechanixListTile(
++                      key: const ValueKey('updates_install'),
++                      contentPadding: _tilePadding,
++                      labelText: l10n.updatesInstall,
++                      onTap: u.busy
++                          ? null
++                          : () => bloc.add(const UpdatesInstallRequested()),
++                    ),
++                  MechanixListTile(
++                    key: const ValueKey('updates_check'),
++                    contentPadding: _tilePadding,
++                    labelText: l10n.updatesCheck,
++                    onTap: u.busy
++                        ? null
++                        : () => bloc.add(const UpdatesCheckRequested()),
++                  ),
++                  if (u.channels.length > 1)
++                    MechanixListTile(
++                      key: const ValueKey('updates_channel'),
++                      contentPadding: _tilePadding,
++                      labelText: l10n.updatesChannel,
++                      onTap: u.busy ? null : () => _pickChannel(context, u),
++                      trailingWidgets: [
++                        Text(
++                          channelName ?? u.channel,
++                          style: theme.textTheme.titleMedium?.copyWith(
++                            color: theme.colorScheme.onSurfaceVariant,
++                          ),
++                        ),
++                      ],
++                    ),
++                  if (u.rollbackVersion.isNotEmpty && !u.rollbackQueued)
++                    MechanixListTile(
++                      key: const ValueKey('updates_rollback'),
++                      contentPadding: _tilePadding,
++                      labelText: l10n.updatesRollback(u.rollbackVersion),
++                      onTap: u.busy
++                          ? null
++                          : () => bloc.add(const UpdatesRollbackRequested()),
++                    ),
++                  if (u.lastError.isNotEmpty && !u.busy)
++                    Padding(
++                      padding: const EdgeInsets.symmetric(horizontal: 24),
++                      child: Text(
++                        u.lastError,
++                        style: muted?.copyWith(color: theme.colorScheme.error),
++                      ),
++                    ),
++                ],
++              ),
++            );
++          },
++        ),
++      ),
++    );
++  }
++}
+diff --git a/lib/l10n/app_en.arb b/lib/l10n/app_en.arb
+index d36a487..d7b9be3 100644
+--- a/lib/l10n/app_en.arb
++++ b/lib/l10n/app_en.arb
+@@ -791,6 +791,47 @@
+   "sleepWhenIdleHint": "Sleeps once the screen has turned off and locked. Off, it only locks and turns the screen off, and apps keep running.",
+   "sleepNoSuspendHint": "This device doesn't suspend: sleeping locks it and turns the screen off.",
+   "sleepSetFailed": "Failed to change the sleep setting.",
++  "updates": "Updates",
++  "updatesVersion": "Version",
++  "updatesChecking": "Checking for updates\u2026",
++  "updatesDownloading": "Downloading the update\u2026",
++  "updatesInstalling": "Installing the update\u2026",
++  "updatesRollingBack": "Going back to the previous version\u2026",
++  "updatesAvailable": "An update is available.",
++  "updatesNotChecked": "Not checked for updates yet.",
++  "updatesUpToDate": "Up to date.",
++  "updatesRestart": "Restart now",
++  "updatesInstall": "Download and install",
++  "updatesCheck": "Check for updates",
++  "updatesChannel": "Channel",
++  "updatesChannelHint": "Which builds to follow. The next update moves to it.",
++  "updatesNotAuthorized": "The update was not allowed.",
++  "updatesBusy": "Another update action is still running.",
++  "updatesFailed": "The update action failed.",
++  "updatesRollbackReady": "Restart to go back to {version}.",
++  "@updatesRollbackReady": {
++    "placeholders": {
++      "version": {"type": "String"}
++    }
++  },
++  "updatesReady": "Version {version} is ready. Restart to finish.",
++  "@updatesReady": {
++    "placeholders": {
++      "version": {"type": "String"}
++    }
++  },
++  "updatesAvailableVersion": "Version {version} is available.",
++  "@updatesAvailableVersion": {
++    "placeholders": {
++      "version": {"type": "String"}
++    }
++  },
++  "updatesRollback": "Go back to {version}",
++  "@updatesRollback": {
++    "placeholders": {
++      "version": {"type": "String"}
++    }
++  },
+   "lockScreen": "Lock screen",
+   "lockScreenPin": "PIN",
+   "lockScreenPinOff": "Off",
+diff --git a/lib/l10n/app_localizations.dart b/lib/l10n/app_localizations.dart
+index 6e3b32a..2ef48d6 100644
+--- a/lib/l10n/app_localizations.dart
++++ b/lib/l10n/app_localizations.dart
+@@ -2308,6 +2308,132 @@ abstract class AppLocalizations {
+   /// **'Failed to change the sleep setting.'**
+   String get sleepSetFailed;
+ 
++  /// No description provided for @updates.
++  ///
++  /// In en, this message translates to:
++  /// **'Updates'**
++  String get updates;
++
++  /// No description provided for @updatesVersion.
++  ///
++  /// In en, this message translates to:
++  /// **'Version'**
++  String get updatesVersion;
++
++  /// No description provided for @updatesChecking.
++  ///
++  /// In en, this message translates to:
++  /// **'Checking for updates…'**
++  String get updatesChecking;
++
++  /// No description provided for @updatesDownloading.
++  ///
++  /// In en, this message translates to:
++  /// **'Downloading the update…'**
++  String get updatesDownloading;
++
++  /// No description provided for @updatesInstalling.
++  ///
++  /// In en, this message translates to:
++  /// **'Installing the update…'**
++  String get updatesInstalling;
++
++  /// No description provided for @updatesRollingBack.
++  ///
++  /// In en, this message translates to:
++  /// **'Going back to the previous version…'**
++  String get updatesRollingBack;
++
++  /// No description provided for @updatesAvailable.
++  ///
++  /// In en, this message translates to:
++  /// **'An update is available.'**
++  String get updatesAvailable;
++
++  /// No description provided for @updatesNotChecked.
++  ///
++  /// In en, this message translates to:
++  /// **'Not checked for updates yet.'**
++  String get updatesNotChecked;
++
++  /// No description provided for @updatesUpToDate.
++  ///
++  /// In en, this message translates to:
++  /// **'Up to date.'**
++  String get updatesUpToDate;
++
++  /// No description provided for @updatesRestart.
++  ///
++  /// In en, this message translates to:
++  /// **'Restart now'**
++  String get updatesRestart;
++
++  /// No description provided for @updatesInstall.
++  ///
++  /// In en, this message translates to:
++  /// **'Download and install'**
++  String get updatesInstall;
++
++  /// No description provided for @updatesCheck.
++  ///
++  /// In en, this message translates to:
++  /// **'Check for updates'**
++  String get updatesCheck;
++
++  /// No description provided for @updatesChannel.
++  ///
++  /// In en, this message translates to:
++  /// **'Channel'**
++  String get updatesChannel;
++
++  /// No description provided for @updatesChannelHint.
++  ///
++  /// In en, this message translates to:
++  /// **'Which builds to follow. The next update moves to it.'**
++  String get updatesChannelHint;
++
++  /// No description provided for @updatesNotAuthorized.
++  ///
++  /// In en, this message translates to:
++  /// **'The update was not allowed.'**
++  String get updatesNotAuthorized;
++
++  /// No description provided for @updatesBusy.
++  ///
++  /// In en, this message translates to:
++  /// **'Another update action is still running.'**
++  String get updatesBusy;
++
++  /// No description provided for @updatesFailed.
++  ///
++  /// In en, this message translates to:
++  /// **'The update action failed.'**
++  String get updatesFailed;
++
++  /// No description provided for @updatesRollbackReady.
++  ///
++  /// In en, this message translates to:
++  /// **'Restart to go back to {version}.'**
++  String updatesRollbackReady(String version);
++
++  /// No description provided for @updatesReady.
++  ///
++  /// In en, this message translates to:
++  /// **'Version {version} is ready. Restart to finish.'**
++  String updatesReady(String version);
++
++  /// No description provided for @updatesAvailableVersion.
++  ///
++  /// In en, this message translates to:
++  /// **'Version {version} is available.'**
++  String updatesAvailableVersion(String version);
++
++  /// No description provided for @updatesRollback.
++  ///
++  /// In en, this message translates to:
++  /// **'Go back to {version}'**
++  String updatesRollback(String version);
++
+   /// No description provided for @lockScreen.
+   ///
+   /// In en, this message translates to:
+diff --git a/lib/l10n/app_localizations_en.dart b/lib/l10n/app_localizations_en.dart
+index 962684b..7f35345 100644
+--- a/lib/l10n/app_localizations_en.dart
++++ b/lib/l10n/app_localizations_en.dart
+@@ -1227,6 +1227,78 @@ class AppLocalizationsEn extends AppLocalizations {
+   @override
+   String get sleepSetFailed => 'Failed to change the sleep setting.';
+ 
++  @override
++  String get updates => 'Updates';
++
++  @override
++  String get updatesVersion => 'Version';
++
++  @override
++  String get updatesChecking => 'Checking for updates…';
++
++  @override
++  String get updatesDownloading => 'Downloading the update…';
++
++  @override
++  String get updatesInstalling => 'Installing the update…';
++
++  @override
++  String get updatesRollingBack => 'Going back to the previous version…';
++
++  @override
++  String get updatesAvailable => 'An update is available.';
++
++  @override
++  String get updatesNotChecked => 'Not checked for updates yet.';
++
++  @override
++  String get updatesUpToDate => 'Up to date.';
++
++  @override
++  String get updatesRestart => 'Restart now';
++
++  @override
++  String get updatesInstall => 'Download and install';
++
++  @override
++  String get updatesCheck => 'Check for updates';
++
++  @override
++  String get updatesChannel => 'Channel';
++
++  @override
++  String get updatesChannelHint =>
++      'Which builds to follow. The next update moves to it.';
++
++  @override
++  String get updatesNotAuthorized => 'The update was not allowed.';
++
++  @override
++  String get updatesBusy => 'Another update action is still running.';
++
++  @override
++  String get updatesFailed => 'The update action failed.';
++
++  @override
++  String updatesRollbackReady(String version) {
++    return 'Restart to go back to $version.';
++  }
++
++  @override
++  String updatesReady(String version) {
++    return 'Version $version is ready. Restart to finish.';
++  }
++
++  @override
++  String updatesAvailableVersion(String version) {
++    return 'Version $version is available.';
++  }
++
++  @override
++  String updatesRollback(String version) {
++    return 'Go back to $version';
++  }
++
+   @override
+   String get lockScreen => 'Lock screen';
+ 
+diff --git a/lib/main.dart b/lib/main.dart
+index cd22501..211e63b 100644
+--- a/lib/main.dart
++++ b/lib/main.dart
+@@ -24,6 +24,7 @@ import 'package:mechanix_settings/features/lock_screen/presentation/screens/lock
+ import 'package:mechanix_settings/features/controller/presentation/screens/controller_screen.dart';
+ import 'package:mechanix_settings/features/developer/presentation/screens/developer_screen.dart';
+ import 'package:mechanix_settings/features/sleep/presentation/sleep_screen.dart';
++import 'package:mechanix_settings/features/updates/presentation/updates_screen.dart';
+ import 'package:mechanix_settings/features/performance/presentation/screens/performance_screen.dart';
+ import 'package:mechanix_settings/l10n/app_localizations.dart';
+ import 'package:mechanix_settings/app_blocs.dart';
+@@ -127,6 +128,7 @@ class MechanixSettingsApp extends StatelessWidget {
+             AppRoutes.controller: (_) => const ControllerScreen(),
+             AppRoutes.developer: (_) => const DeveloperScreen(),
+             AppRoutes.sleep: (_) => const SleepScreen(),
++            AppRoutes.updates: (_) => const UpdatesScreen(),
+           },
+         );
+       },
+diff --git a/test/features/updates/updates_test.dart b/test/features/updates/updates_test.dart
+new file mode 100644
+index 0000000..23e2f85
+--- /dev/null
++++ b/test/features/updates/updates_test.dart
+@@ -0,0 +1,272 @@
++import 'dart:async';
++import 'dart:io';
++
++import 'package:bloc_test/bloc_test.dart';
++import 'package:dbus/dbus.dart';
++import 'package:flutter/material.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:mechanix_settings/features/updates/blocs/updates_bloc.dart';
++import 'package:mechanix_settings/features/updates/data/update_service.dart';
++import 'package:mechanix_settings/features/updates/data/updates.dart';
++import 'package:mechanix_settings/features/updates/data/updates_repository.dart';
++import 'package:mechanix_settings/features/updates/presentation/updates_screen.dart';
++import 'package:mechanix_settings/l10n/app_localizations.dart';
++import 'package:mocktail/mocktail.dart';
++
++/// The update service: properties, Check, and refused changes.
++class FakeUpdateService extends DBusObject {
++  FakeUpdateService() : super(DBusObjectPath(UpdateService.objectPath));
++  final calls = <String>[];
++
++  Map<String, DBusValue> props = {
++    'State': const DBusString('idle'),
++    'Progress': const DBusDouble(0),
++    'Phase': const DBusString(''),
++    'Channel': const DBusString('testing'),
++    'Channels': DBusArray(DBusSignature('(ss)'), [
++      DBusStruct([const DBusString('stable'), const DBusString('Stable')]),
++      DBusStruct([const DBusString('testing'), const DBusString('Testing')]),
++    ]),
++    'BootedVersion': const DBusString('20261226.1525588'),
++    'StagedVersion': const DBusString(''),
++    'RollbackVersion': const DBusString('20261226.3a72408'),
++    'RollbackQueued': const DBusBoolean(false),
++    'UpdateAvailable': const DBusBoolean(false),
++    'AvailableVersion': const DBusString(''),
++    'LastChecked': const DBusUint64(0),
++    'LastError': const DBusString(''),
++  };
++
++  @override
++  Future<DBusMethodResponse> getAllProperties(String interface) async =>
++      DBusGetAllPropertiesResponse(props);
++
++  @override
++  Future<DBusMethodResponse> handleMethodCall(DBusMethodCall call) async {
++    calls.add(call.name);
++    switch (call.name) {
++      case 'Check':
++        props['UpdateAvailable'] = const DBusBoolean(true);
++        props['AvailableVersion'] = const DBusString('20261231.e96c63a');
++        props['LastChecked'] = const DBusUint64(1798656962);
++        await emitPropertiesChanged(
++          UpdateService.interface,
++          changedProperties: {'UpdateAvailable': const DBusBoolean(true)},
++        );
++        return DBusMethodSuccessResponse([
++          const DBusBoolean(true),
++          const DBusString('20261231.e96c63a'),
++        ]);
++      case 'Update':
++        return DBusMethodErrorResponse.accessDenied('not granted');
++      case 'Rollback':
++        return DBusMethodErrorResponse.failed('busy: updating');
++    }
++    return DBusMethodErrorResponse.unknownMethod();
++  }
++}
++
++class MockUpdatesRepository extends Mock implements UpdatesRepository {}
++
++class MockUpdatesBloc extends MockBloc<UpdatesEvent, UpdatesState>
++    implements UpdatesBloc {}
++
++void main() {
++  group('UpdateService', () {
++    late DBusAddress address;
++    late FakeUpdateService fake;
++
++    setUp(() async {
++      final bus = DBusServer();
++      address = await bus.listenAddress(
++        DBusAddress.unix(dir: Directory.systemTemp),
++      );
++      addTearDown(bus.close);
++      final side = DBusClient(address);
++      addTearDown(side.close);
++      await side.requestName(UpdateService.busName);
++      fake = FakeUpdateService();
++      await side.registerObject(fake);
++    });
++
++    test('reads what the service reports', () async {
++      final client = DBusClient(address);
++      addTearDown(client.close);
++      final u = (await UpdateService(client).read())!;
++      expect(u.bootedVersion, '20261226.1525588');
++      expect(u.channels, [('stable', 'Stable'), ('testing', 'Testing')]);
++      expect(u.lastChecked, isNull);
++      expect(u.restartPending, isFalse);
++    });
++
++    test('checks, and reports refusals and busy', () async {
++      final client = DBusClient(address);
++      addTearDown(client.close);
++      final service = UpdateService(client);
++      final changed = service.changes().first;
++      await service.check();
++      await changed.timeout(const Duration(seconds: 5));
++      final u = (await service.read())!;
++      expect(u.updateAvailable, isTrue);
++      expect(u.lastChecked, isNotNull);
++      await expectLater(
++        service.update(),
++        throwsA(
++          isA<UpdateException>().having(
++            (e) => e.error,
++            'error',
++            UpdateError.notAuthorized,
++          ),
++        ),
++      );
++      await expectLater(
++        service.rollback(),
++        throwsA(
++          isA<UpdateException>().having(
++            (e) => e.error,
++            'error',
++            UpdateError.busy,
++          ),
++        ),
++      );
++    });
++
++    test('nothing without the service', () async {
++      final bus = DBusServer();
++      final empty = await bus.listenAddress(
++        DBusAddress.unix(dir: Directory.systemTemp),
++      );
++      addTearDown(bus.close);
++      final client = DBusClient(empty);
++      addTearDown(client.close);
++      expect(await UpdateService(client).read(), isNull);
++    });
++  });
++
++  group('UpdatesBloc', () {
++    late MockUpdatesRepository repo;
++    late StreamController<void> changes;
++    const u = Updates(bootedVersion: 'v1');
++
++    setUp(() {
++      repo = MockUpdatesRepository();
++      changes = StreamController<void>.broadcast();
++      when(() => repo.read()).thenAnswer((_) async => u);
++      when(() => repo.changes()).thenAnswer((_) => changes.stream);
++    });
++    tearDown(() => changes.close());
++
++    blocTest<UpdatesBloc, UpdatesState>(
++      'loads, and offers no page without a service',
++      build: () {
++        when(() => repo.read()).thenAnswer((_) async => null);
++        return UpdatesBloc(repo);
++      },
++      act: (b) => b.add(const UpdatesStarted()),
++      expect: () => [const UpdatesState(loaded: true)],
++      verify: (b) => expect(b.state.available, isFalse),
++    );
++
++    blocTest<UpdatesBloc, UpdatesState>(
++      'a refused install says so',
++      build: () {
++        when(
++          () => repo.update(),
++        ).thenThrow(const UpdateException(UpdateError.notAuthorized));
++        return UpdatesBloc(repo);
++      },
++      seed: () => const UpdatesState(loaded: true, updates: u),
++      act: (b) => b.add(const UpdatesInstallRequested()),
++      expect: () => [
++        const UpdatesState(
++          loaded: true,
++          updates: u,
++          error: UpdateError.notAuthorized,
++        ),
++        const UpdatesState(loaded: true, updates: u),
++      ],
++    );
++
++    test('follows the service', () async {
++      final bloc = UpdatesBloc(repo)..add(const UpdatesStarted());
++      addTearDown(bloc.close);
++      await pumpEventQueue();
++      when(() => repo.read()).thenAnswer(
++        (_) async => const Updates(
++          bootedVersion: 'v1',
++          state: 'updating',
++          progress: 0.5,
++        ),
++      );
++      changes.add(null);
++      await pumpEventQueue();
++      expect(bloc.state.updates!.progress, 0.5);
++    });
++  });
++
++  group('UpdatesScreen', () {
++    Future<AppLocalizations> pump(WidgetTester tester, Updates u) async {
++      final bloc = MockUpdatesBloc();
++      when(() => bloc.state).thenReturn(UpdatesState(loaded: true, updates: u));
++      await tester.pumpWidget(
++        MaterialApp(
++          localizationsDelegates: AppLocalizations.localizationsDelegates,
++          supportedLocales: AppLocalizations.supportedLocales,
++          home: BlocProvider<UpdatesBloc>.value(
++            value: bloc,
++            child: const UpdatesScreen(),
++          ),
++        ),
++      );
++      await tester.pumpAndSettle();
++      return AppLocalizations.of(tester.element(find.byType(UpdatesScreen)))!;
++    }
++
++    testWidgets('an available update offers to install', (tester) async {
++      final l10n = await pump(
++        tester,
++        const Updates(
++          bootedVersion: 'v1',
++          updateAvailable: true,
++          availableVersion: 'v2',
++          rollbackVersion: 'v0',
++        ),
++      );
++      expect(find.text(l10n.updatesAvailableVersion('v2')), findsOneWidget);
++      expect(find.byKey(const ValueKey('updates_install')), findsOneWidget);
++      expect(find.byKey(const ValueKey('updates_restart')), findsNothing);
++      expect(find.text(l10n.updatesRollback('v0')), findsOneWidget);
++      // One channel: no picker.
++      expect(find.byKey(const ValueKey('updates_channel')), findsNothing);
++    });
++
++    testWidgets('a staged update asks for a restart', (tester) async {
++      final l10n = await pump(
++        tester,
++        const Updates(
++          bootedVersion: 'v1',
++          stagedVersion: 'v2',
++          channels: [('stable', 'Stable'), ('testing', 'Testing')],
++          channel: 'testing',
++        ),
++      );
++      expect(find.text(l10n.updatesReady('v2')), findsOneWidget);
++      expect(find.byKey(const ValueKey('updates_restart')), findsOneWidget);
++      expect(find.byKey(const ValueKey('updates_install')), findsNothing);
++      expect(find.text('Testing'), findsOneWidget);
++    });
++
++    testWidgets('an update in progress shows its progress', (tester) async {
++      final l10n = await pump(
++        tester,
++        const Updates(bootedVersion: 'v1', state: 'updating', progress: 0.3),
++      );
++      expect(find.text(l10n.updatesDownloading), findsOneWidget);
++      final bar = tester.widget<LinearProgressIndicator>(
++        find.byType(LinearProgressIndicator),
++      );
++      expect(bar.value, 0.3);
++    });
++  });
++}

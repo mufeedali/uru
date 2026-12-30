@@ -48,7 +48,7 @@ flutter-elinux test --no-pub test/features/lighting test/features/display/blocs 
     test/features/lock_screen/blocs test/features/lock_screen/presentation \
     test/features/performance test/features/controller/controller_test.dart \
     test/features/developer test/features/sleep/sleep_test.dart \
-    test/features/display/data/panel_modes_test.dart
+    test/features/display/data/panel_modes_test.dart test/features/updates
 flutter-elinux build elinux --release
 
 bundle=
