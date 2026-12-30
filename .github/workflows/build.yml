@@ -195,6 +195,9 @@ jobs:
             --storage-opt=overlay.mount_program=
           oci: false
 
+      - name: Date the image
+        run: python3 .github/scripts/set-oci-created.py "${RUNNER_TEMP}/chunked" "${{ steps.version.outputs.created }}"
+
       - name: Validate Chunkah output
         id: chunkah_output
         run: ./.github/scripts/validate-chunkah-output.sh build

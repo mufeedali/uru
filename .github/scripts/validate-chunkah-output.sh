@@ -32,7 +32,8 @@ jq -e --slurpfile expected "${RUNNER_TEMP}/chunkah-config.json" \
     echo "::error::Chunkah output did not preserve the prepared runtime config"
     exit 1
 }
-jq -e '.architecture == "arm64" and .os == "linux" and
+jq -e '(.created | startswith("1970") | not) and
+    .architecture == "arm64" and .os == "linux" and
     .config.Cmd == ["/sbin/init"] and
     .config.Labels["containers.bootc"] == "1" and
     .config.Labels["ostree.bootable"] == "true" and
