@@ -1,0 +1,278 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mufeed Ali <me@mufeed.dev>
+Date: Thu, 31 Dec 2026 00:05:17 +0530
+Subject: [PATCH] feat(output): configurable refresh rate
+
+Add output.refresh (Hz, env MECHA_REFRESH) to org.mechanix.comp. An output takes the mode nearest to
+it at its preferred resolution, the preferred mode winning ties and when unset: at connect time,
+and live on a change through DrmOutput::use_mode, after which the output's current mode (and so
+frame pacing) follows.
+---
+ resources/org.mechanix.comp.toml |  8 ++++
+ src/backend/mod.rs               | 61 ++++++++++++++++++++++++++
+ src/backend/udev.rs              | 73 +++++++++++++++++++++++++++-----
+ src/config.rs                    | 21 +++++++++
+ 4 files changed, 153 insertions(+), 10 deletions(-)
+
+diff --git a/resources/org.mechanix.comp.toml b/resources/org.mechanix.comp.toml
+index e660bda..717f09e 100644
+--- a/resources/org.mechanix.comp.toml
++++ b/resources/org.mechanix.comp.toml
+@@ -19,3 +19,11 @@ values = ["normal", "90", "180", "270", "flipped", "flipped-90", "flipped-180",
+ env = "MECHA_TRANSFORM"
+ label = "Rotation"
+ description = "Every output's rotation, counter-clockwise, and whether it is flipped. Unset keeps the panel's own orientation, or the host window's when nested."
++
++[keys.output.refresh]
++type = "integer"
++min = 1
++max = 1000
++env = "MECHA_REFRESH"
++label = "Refresh rate"
++description = "Every output's refresh rate in Hz: the mode nearest to it at the output's preferred resolution. Unset uses the preferred mode."
+diff --git a/src/backend/mod.rs b/src/backend/mod.rs
+index 7bc44f0..9e535df 100644
+--- a/src/backend/mod.rs
++++ b/src/backend/mod.rs
+@@ -45,6 +45,25 @@ pub fn snap_scale(scale: f64) -> f64 {
+     (scale * 120.0).round() / 120.0
+ }
+ 
++/// The mode to use among `modes`, each `(width, height, refresh in Hz,
++/// preferred)`: the preferred one (else the first), or with `refresh`, the
++/// nearest to it at the preferred size, the preferred one winning ties.
++pub fn pick_mode(modes: &[(u16, u16, u32, bool)], refresh: Option<u32>) -> Option<usize> {
++    let preferred = modes.iter().position(|m| m.3).unwrap_or(0);
++    let &(w, h, _, _) = modes.get(preferred)?;
++    let Some(want) = refresh else {
++        return Some(preferred);
++    };
++    let distance = |rate: u32| rate.abs_diff(want);
++    let mut best = preferred;
++    for (i, &(mw, mh, rate, _)) in modes.iter().enumerate() {
++        if (mw, mh) == (w, h) && distance(rate) < distance(modes[best].2) {
++            best = i;
++        }
++    }
++    Some(best)
++}
++
+ /// Output refresh interval from the current mode, if known.
+ pub fn output_refresh(output: &Output) -> Option<Duration> {
+     output
+@@ -89,6 +108,16 @@ pub trait Backend {
+         false
+     }
+ 
++    /// Switch `output` to the mode nearest `refresh` Hz ([`pick_mode`]); the
++    /// new mode if it changed. Backends without modes to choose return `None`.
++    fn apply_refresh(
++        &mut self,
++        _output: &Output,
++        _refresh: Option<u32>,
++    ) -> Option<smithay::output::Mode> {
++        None
++    }
++
+     /// Enable or disable the CRTC. After `on`, the caller must `schedule_render`.
+     fn set_output_dpms(&mut self, _output: &Output, _on: bool) -> bool {
+         false
+@@ -159,3 +188,35 @@ impl<D: Backend + 'static> Wakeups<D> {
+         }
+     }
+ }
++
++#[cfg(test)]
++mod pick_mode_tests {
++    use super::pick_mode;
++
++    const PANEL: [(u16, u16, u32, bool); 3] = [
++        (1080, 1920, 120, true),
++        (1080, 1920, 60, false),
++        (720, 1280, 60, false),
++    ];
++
++    #[test]
++    fn unset_is_the_preferred_mode() {
++        assert_eq!(pick_mode(&PANEL, None), Some(0));
++    }
++
++    #[test]
++    fn nearest_rate_at_the_preferred_size() {
++        assert_eq!(pick_mode(&PANEL, Some(60)), Some(1));
++        assert_eq!(pick_mode(&PANEL, Some(90)), Some(0));
++        assert_eq!(pick_mode(&PANEL, Some(75)), Some(1));
++        assert_eq!(pick_mode(&PANEL, Some(144)), Some(0));
++    }
++
++    #[test]
++    fn no_preferred_falls_back_to_the_first() {
++        let modes = [(800, 600, 60, false), (800, 600, 75, false)];
++        assert_eq!(pick_mode(&modes, None), Some(0));
++        assert_eq!(pick_mode(&modes, Some(75)), Some(1));
++        assert_eq!(pick_mode(&[], Some(60)), None);
++    }
++}
+diff --git a/src/backend/udev.rs b/src/backend/udev.rs
+index ed6dd5b..783f9c7 100644
+--- a/src/backend/udev.rs
++++ b/src/backend/udev.rs
+@@ -38,7 +38,9 @@ use smithay::desktop::utils::{
+ use smithay::output::{Mode as WlMode, Output, PhysicalProperties, Scale};
+ use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+ use smithay::reexports::calloop::{EventLoop, LoopHandle, RegistrationToken};
+-use smithay::reexports::drm::control::{Device as ControlDevice, ModeTypeFlags, connector, crtc};
++use smithay::reexports::drm::control::{
++    self, Device as ControlDevice, ModeTypeFlags, connector, crtc,
++};
+ use smithay::reexports::input::AccelProfile;
+ use smithay::reexports::input::{DeviceCapability, Libinput};
+ use smithay::reexports::rustix::fs::{Mode, OFlags};
+@@ -179,6 +181,26 @@ struct OutputKey {
+ struct CrtcOutput {
+     global: GlobalId,
+     drm_output: GbmDrmOutput,
++    /// The connector's modes, to switch refresh rate among.
++    modes: Vec<control::Mode>,
++    /// The mode in use, an index into `modes`.
++    mode: usize,
++}
++
++/// `modes` as [`crate::backend::pick_mode`] takes them.
++fn mode_specs(modes: &[control::Mode]) -> Vec<(u16, u16, u32, bool)> {
++    modes
++        .iter()
++        .map(|m| {
++            let (w, h) = m.size();
++            (
++                w,
++                h,
++                m.vrefresh(),
++                m.mode_type().contains(ModeTypeFlags::PREFERRED),
++            )
++        })
++        .collect()
+ }
+ 
+ /// Per-DRM-device state.
+@@ -293,6 +315,33 @@ impl Backend for UdevData {
+         }
+     }
+ 
++    fn apply_refresh(&mut self, output: &Output, refresh: Option<u32>) -> Option<WlMode> {
++        let id = output.user_data().get::<OutputKey>()?;
++        let surface = self.devices.get_mut(&id.node)?.surfaces.get_mut(&id.crtc)?;
++        let pick = crate::backend::pick_mode(&mode_specs(&surface.modes), refresh)?;
++        if pick == surface.mode {
++            return None;
++        }
++        let mode = surface.modes[pick];
++        let renderer = self.renderer.as_mut()?;
++        if let Err(err) = surface.drm_output.use_mode::<_, Element>(
++            mode,
++            renderer,
++            &DrmOutputRenderElements::default(),
++        ) {
++            warn!(
++                "Failed to switch to {}x{}@{}: {err}",
++                mode.size().0,
++                mode.size().1,
++                mode.vrefresh()
++            );
++            return None;
++        }
++        info!("Output now at {} Hz", mode.vrefresh());
++        surface.mode = pick;
++        Some(WlMode::from(mode))
++    }
++
+     fn change_vt(&mut self, vt: i32) {
+         info!(to = vt, "Trying to switch vt");
+         if let Err(err) = self.login.change_vt(vt) {
+@@ -934,12 +983,10 @@ impl State<UdevData> {
+         connector: connector::Info,
+         crtc: crtc::Handle,
+     ) {
+-        let mode_id = connector
+-            .modes()
+-            .iter()
+-            .position(|mode| mode.mode_type().contains(ModeTypeFlags::PREFERRED))
+-            .unwrap_or(0);
+-        let Some(&drm_mode) = connector.modes().get(mode_id) else {
++        let modes = connector.modes().to_vec();
++        let mode_id =
++            crate::backend::pick_mode(&mode_specs(&modes), self.config.refresh()).unwrap_or(0);
++        let Some(&drm_mode) = modes.get(mode_id) else {
+             warn!("Connector has no modes");
+             return;
+         };
+@@ -1040,9 +1087,15 @@ impl State<UdevData> {
+             }
+         }
+ 
+-        device
+-            .surfaces
+-            .insert(crtc, CrtcOutput { global, drm_output });
++        device.surfaces.insert(
++            crtc,
++            CrtcOutput {
++                global,
++                drm_output,
++                modes,
++                mode: mode_id,
++            },
++        );
+ 
+         // Kick off the first render.
+         self.backend_data.schedule_render(&output);
+diff --git a/src/config.rs b/src/config.rs
+index ac5bd32..a62dfe2 100644
+--- a/src/config.rs
++++ b/src/config.rs
+@@ -43,6 +43,12 @@ impl Config {
+         self.comp.as_ref()?.output().scale().map(snap_scale)
+     }
+ 
++    /// The configured refresh rate for every output, in Hz.
++    pub fn refresh(&self) -> Option<u32> {
++        let hz = self.comp.as_ref()?.output().refresh()?;
++        u32::try_from(hz).ok()
++    }
++
+     /// The configured transform for every output.
+     pub fn transform(&self) -> Option<Transform> {
+         Some(match self.comp.as_ref()?.output().transform()? {
+@@ -118,11 +124,16 @@ impl<D: Backend + 'static> State<D> {
+         match event {
+             Event::Opened(comp) => {
+                 self.config.comp = Some(comp);
++                self.apply_refresh();
+                 self.reconfigure_outputs();
+             }
+             Event::Changed(Change::OutputScale(_) | Change::OutputTransform(_)) => {
+                 self.reconfigure_outputs();
+             }
++            Event::Changed(Change::OutputRefresh(_)) => {
++                self.apply_refresh();
++                self.schedule_render();
++            }
+             Event::OpenFailed(e) => error!("config: settings did not open: {e}"),
+             Event::Detached(cause) => warn!("config: settings detached: {cause}"),
+             Event::Diagnosed(diagnostics) => log(&diagnostics),
+@@ -130,6 +141,16 @@ impl<D: Backend + 'static> State<D> {
+         }
+     }
+ 
++    /// Move every output to the configured refresh rate's mode.
++    fn apply_refresh(&mut self) {
++        let refresh = self.config.refresh();
++        for output in self.space.outputs().cloned().collect::<Vec<_>>() {
++            if let Some(mode) = self.backend_data.apply_refresh(&output, refresh) {
++                self.reconfigure_output(&output, Some(mode));
++            }
++        }
++    }
++
+     fn reconfigure_outputs(&mut self) {
+         for output in self.space.outputs().cloned().collect::<Vec<_>>() {
+             self.reconfigure_output(&output, None);

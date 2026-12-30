@@ -1,0 +1,993 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mufeed Ali <me@mufeed.dev>
+Date: Thu, 31 Dec 2026 00:08:11 +0530
+Subject: [PATCH] feat(display): smooth motion (refresh rate)
+
+A Smooth motion switch on the Display page, shown when the connected panel lists more than one mode
+at its main resolution: on clears the compositor's output.refresh (org.mechanix.comp, schema from
+mechanix-comp and its client generated here), so it uses the panel's preferred, highest rate; off
+sets it to 60 Hz. The manifest now grants org.mechanix.comp.
+---
+ .../display_integration_test.dart             |   9 +
+ lib/core/exceptions/display_exceptions.dart   |   6 +
+ lib/core/utils/helper.dart                    |   3 +
+ lib/features/display/blocs/display_bloc.dart  |  27 +++
+ lib/features/display/blocs/display_event.dart |  10 +
+ lib/features/display/blocs/display_state.dart |  15 ++
+ .../display/data/models/display_change.dart   |   6 +
+ .../display/data/models/display_enums.dart    |   1 +
+ .../data/repositories/display_repository.dart |   7 +
+ .../repositories/display_repository_impl.dart |  81 ++++++-
+ .../display/data/services/panel_modes.dart    |  25 +++
+ .../presentation/screens/display_screen.dart  |  44 ++++
+ lib/generated/comp.dart                       | 206 ++++++++++++++++++
+ lib/l10n/app_en.arb                           |   3 +
+ lib/l10n/app_localizations.dart               |  18 ++
+ lib/l10n/app_localizations_en.dart            |  10 +
+ packaging/mxconfig/org.mechanix.settings.toml |   5 +
+ schema/org.mechanix.comp.toml                 |  29 +++
+ .../display/blocs/display_bloc_test.dart      |  36 +++
+ .../display/data/panel_modes_test.dart        |  34 +++
+ .../display_repository_impl_test.dart         |  27 +++
+ .../screens/display_screen_test.dart          |  24 ++
+ 22 files changed, 625 insertions(+), 1 deletion(-)
+ create mode 100644 lib/features/display/data/services/panel_modes.dart
+ create mode 100644 lib/generated/comp.dart
+ create mode 100644 schema/org.mechanix.comp.toml
+ create mode 100644 test/features/display/data/panel_modes_test.dart
+
+diff --git a/integration_test/display_integration_test.dart b/integration_test/display_integration_test.dart
+index b1f6d0f..1f39ce6 100644
+--- a/integration_test/display_integration_test.dart
++++ b/integration_test/display_integration_test.dart
+@@ -86,6 +86,15 @@ class FakeDisplayRepository implements DisplayRepository {
+   @override
+   Future<bool> getAutoBrightnessAvailable() async => true;
+ 
++  @override
++  Future<bool> getSmoothMotionAvailable() async => false;
++
++  @override
++  Future<bool> getSmoothMotion() async => true;
++
++  @override
++  Future<void> setSmoothMotion(bool on) async {}
++
+   @override
+   Stream<DisplayChange> changes() => const Stream.empty();
+ 
+diff --git a/lib/core/exceptions/display_exceptions.dart b/lib/core/exceptions/display_exceptions.dart
+index 6e5cf73..0f72d78 100644
+--- a/lib/core/exceptions/display_exceptions.dart
++++ b/lib/core/exceptions/display_exceptions.dart
+@@ -54,3 +54,9 @@ class DisplayCloseException extends DisplayException {
+     super.message = 'Failed to close display connection.',
+   ]);
+ }
++
++class SetSmoothMotionException extends DisplayException {
++  const SetSmoothMotionException([
++    super.message = 'Failed to change the refresh rate.',
++  ]);
++}
+diff --git a/lib/core/utils/helper.dart b/lib/core/utils/helper.dart
+index f72fb73..b496444 100644
+--- a/lib/core/utils/helper.dart
++++ b/lib/core/utils/helper.dart
+@@ -166,6 +166,9 @@ String getDisplayErrorMessage(AppLocalizations l10n, DisplayError error) {
+     case DisplayError.setScreenTimeoutFailed:
+       return l10n.failedToUpdateScreenTimeout;
+ 
++    case DisplayError.setSmoothMotionFailed:
++      return l10n.failedToUpdateSmoothMotion;
++
+     case DisplayError.unknown:
+       return l10n.somethingWentWrong;
+   }
+diff --git a/lib/features/display/blocs/display_bloc.dart b/lib/features/display/blocs/display_bloc.dart
+index 25ea776..3d2cd0a 100644
+--- a/lib/features/display/blocs/display_bloc.dart
++++ b/lib/features/display/blocs/display_bloc.dart
+@@ -16,6 +16,7 @@ class DisplayBloc extends Bloc<DisplayEvent, DisplayState> {
+     on<SetBrightness>(_onSetBrightness);
+     on<SetAutoBrightness>(_onSetAutoBrightness);
+     on<SetScreenTimeout>(_onSetScreenTimeout);
++    on<SetSmoothMotion>(_onSetSmoothMotion);
+   }
+ 
+   Future<void> _onInit(DisplayInit event, Emitter<DisplayState> emit) async {
+@@ -38,6 +39,8 @@ class DisplayBloc extends Bloc<DisplayEvent, DisplayState> {
+                 emit(state.copyWith(isAutoBrightnessAvailable: value));
+               case ScreenTimeoutChange(:final value):
+                 emit(state.copyWith(screenTimeout: value));
++              case SmoothMotionChange(:final value):
++                emit(state.copyWith(isSmoothMotion: value));
+             }
+           },
+           onError: (e, stack) => AppLogger.e(
+@@ -103,6 +106,9 @@ class DisplayBloc extends Bloc<DisplayEvent, DisplayState> {
+     bool? autoBrightness;
+     final autoBrightnessAvailable = await _displayRepository
+         .getAutoBrightnessAvailable();
++    final smoothMotionAvailable = await _displayRepository
++        .getSmoothMotionAvailable();
++    final smoothMotion = await _displayRepository.getSmoothMotion();
+     int? screenTimeout;
+ 
+     // Brightness
+@@ -167,6 +173,8 @@ class DisplayBloc extends Bloc<DisplayEvent, DisplayState> {
+         brightness: brightness,
+         isAutoBrightness: autoBrightness,
+         isAutoBrightnessAvailable: autoBrightnessAvailable,
++        isSmoothMotionAvailable: smoothMotionAvailable,
++        isSmoothMotion: smoothMotion,
+         screenTimeout: screenTimeout,
+         status: loadError == null ? DisplayStatus.loaded : DisplayStatus.error,
+         error: loadError,
+@@ -242,6 +250,25 @@ class DisplayBloc extends Bloc<DisplayEvent, DisplayState> {
+     }
+   }
+ 
++  Future<void> _onSetSmoothMotion(
++    SetSmoothMotion event,
++    Emitter<DisplayState> emit,
++  ) async {
++    final before = state.isSmoothMotion;
++    emit(state.copyWith(isSmoothMotion: event.on));
++    try {
++      await _displayRepository.setSmoothMotion(event.on);
++    } on SetSmoothMotionException {
++      emit(
++        state.copyWith(
++          isSmoothMotion: before,
++          status: DisplayStatus.error,
++          error: DisplayError.setSmoothMotionFailed,
++        ),
++      );
++    }
++  }
++
+   Future<void> _onSetScreenTimeout(
+     SetScreenTimeout event,
+     Emitter<DisplayState> emit,
+diff --git a/lib/features/display/blocs/display_event.dart b/lib/features/display/blocs/display_event.dart
+index 064d96f..ebc69cd 100644
+--- a/lib/features/display/blocs/display_event.dart
++++ b/lib/features/display/blocs/display_event.dart
+@@ -33,6 +33,16 @@ class SetAutoBrightness extends DisplayEvent {
+   List<Object?> get props => [enabled];
+ }
+ 
++/// The panel at its highest refresh rate, or 60 Hz.
++class SetSmoothMotion extends DisplayEvent {
++  final bool on;
++
++  const SetSmoothMotion(this.on);
++
++  @override
++  List<Object?> get props => [on];
++}
++
+ class SetScreenTimeout extends DisplayEvent {
+   final int timeoutSeconds;
+ 
+diff --git a/lib/features/display/blocs/display_state.dart b/lib/features/display/blocs/display_state.dart
+index 3fb0aac..ff2d978 100644
+--- a/lib/features/display/blocs/display_state.dart
++++ b/lib/features/display/blocs/display_state.dart
+@@ -8,6 +8,12 @@ class DisplayState extends Equatable {
+   /// Whether there is a light sensor; without one the page offers no automatic mode.
+   final bool isAutoBrightnessAvailable;
+   final int screenTimeout;
++
++  /// Whether the panel has a refresh rate to choose.
++  final bool isSmoothMotionAvailable;
++
++  /// The panel at its highest refresh rate (on) or 60 Hz (off).
++  final bool isSmoothMotion;
+   final DisplayStatus status;
+   final DisplayError? error;
+ 
+@@ -16,6 +22,8 @@ class DisplayState extends Equatable {
+     this.isAutoBrightness = true,
+     this.isAutoBrightnessAvailable = true,
+     this.screenTimeout = 60,
++    this.isSmoothMotionAvailable = false,
++    this.isSmoothMotion = true,
+     this.status = DisplayStatus.initial,
+     this.error,
+   });
+@@ -25,6 +33,8 @@ class DisplayState extends Equatable {
+     bool? isAutoBrightness,
+     bool? isAutoBrightnessAvailable,
+     int? screenTimeout,
++    bool? isSmoothMotionAvailable,
++    bool? isSmoothMotion,
+     DisplayStatus? status,
+     DisplayError? error,
+   }) {
+@@ -34,6 +44,9 @@ class DisplayState extends Equatable {
+       isAutoBrightnessAvailable:
+           isAutoBrightnessAvailable ?? this.isAutoBrightnessAvailable,
+       screenTimeout: screenTimeout ?? this.screenTimeout,
++      isSmoothMotionAvailable:
++          isSmoothMotionAvailable ?? this.isSmoothMotionAvailable,
++      isSmoothMotion: isSmoothMotion ?? this.isSmoothMotion,
+       status: status ?? this.status,
+       error: error,
+     );
+@@ -45,6 +58,8 @@ class DisplayState extends Equatable {
+     isAutoBrightness,
+     isAutoBrightnessAvailable,
+     screenTimeout,
++    isSmoothMotionAvailable,
++    isSmoothMotion,
+     status,
+     error,
+   ];
+diff --git a/lib/features/display/data/models/display_change.dart b/lib/features/display/data/models/display_change.dart
+index dbad06f..f9e3849 100644
+--- a/lib/features/display/data/models/display_change.dart
++++ b/lib/features/display/data/models/display_change.dart
+@@ -25,3 +25,9 @@ final class ScreenTimeoutChange extends DisplayChange {
+   final int value;
+   const ScreenTimeoutChange(this.value);
+ }
++
++/// Whether the panel runs at its highest refresh rate (on) or 60 Hz (off).
++final class SmoothMotionChange extends DisplayChange {
++  final bool value;
++  const SmoothMotionChange(this.value);
++}
+diff --git a/lib/features/display/data/models/display_enums.dart b/lib/features/display/data/models/display_enums.dart
+index 982dbf3..1c2926c 100644
+--- a/lib/features/display/data/models/display_enums.dart
++++ b/lib/features/display/data/models/display_enums.dart
+@@ -8,5 +8,6 @@ enum DisplayError {
+   setAutoBrightnessFailed,
+   getScreenTimeoutFailed,
+   setScreenTimeoutFailed,
++  setSmoothMotionFailed,
+   unknown,
+ }
+diff --git a/lib/features/display/data/repositories/display_repository.dart b/lib/features/display/data/repositories/display_repository.dart
+index 51d4fdb..60ee955 100644
+--- a/lib/features/display/data/repositories/display_repository.dart
++++ b/lib/features/display/data/repositories/display_repository.dart
+@@ -16,6 +16,13 @@ abstract class DisplayRepository {
+   Future<int> getScreenTimeout();
+   Future<void> setScreenTimeout(int timeoutSeconds);
+ 
++  /// Whether the panel has a refresh rate to choose.
++  Future<bool> getSmoothMotionAvailable();
++
++  /// The panel at its highest refresh rate (on) or 60 Hz (off).
++  Future<bool> getSmoothMotion();
++  Future<void> setSmoothMotion(bool on);
++
+   /// Every display setting change, from this app or elsewhere.
+   Stream<DisplayChange> changes();
+ 
+diff --git a/lib/features/display/data/repositories/display_repository_impl.dart b/lib/features/display/data/repositories/display_repository_impl.dart
+index ea865a9..fe8521a 100644
+--- a/lib/features/display/data/repositories/display_repository_impl.dart
++++ b/lib/features/display/data/repositories/display_repository_impl.dart
+@@ -5,6 +5,8 @@ import 'package:mechanix_settings/core/utils/app_logger.dart';
+ import 'package:mechanix_settings/features/display/data/models/display_change.dart';
+ import 'package:mechanix_settings/features/display/data/services/brightness_service.dart';
+ import 'package:mechanix_settings/core/constants/app_id.dart';
++import 'package:mechanix_settings/features/display/data/services/panel_modes.dart';
++import 'package:mechanix_settings/generated/comp.dart' as comp;
+ import 'package:mechanix_settings/generated/power.dart' as power;
+ import 'package:mxconfig_dart/mxconfig.dart';
+ import 'display_repository.dart';
+@@ -18,15 +20,74 @@ class DisplayRepositoryImpl implements DisplayRepository {
+   static const _minTimeout = 10;
+   static const _maxTimeout = 1800;
+ 
++  /// The rate smooth motion off asks the compositor for.
++  static const _standardRefresh = 60;
++
+   final BrightnessService _brightness;
+   final Future<power.PowerSettings> Function() _openPower;
+   Future<power.PowerSettings>? _opening;
++  final Future<comp.CompSettings> Function() _openComp;
++  Future<comp.CompSettings>? _compOpening;
++  final Future<bool> Function() _hasRefreshChoice;
+ 
+   DisplayRepositoryImpl({
+     BrightnessService? brightness,
+     Future<power.PowerSettings> Function()? openPower,
++    Future<comp.CompSettings> Function()? openComp,
++    Future<bool> Function()? hasRefreshChoice,
+   }) : _brightness = brightness ?? BrightnessService(),
+-       _openPower = openPower ?? _openPowerSettings;
++       _openPower = openPower ?? _openPowerSettings,
++       _openComp = openComp ?? _openCompSettings,
++       _hasRefreshChoice = hasRefreshChoice ?? panelHasRefreshChoice;
++
++  static Future<comp.CompSettings> _openCompSettings() {
++    // The compositor's namespace: reached under this app's manifest.
++    Settings.appId ??= settingsAppId;
++    return comp.CompSettings.open();
++  }
++
++  Future<comp.CompSettings> _comp() async {
++    final opening = _compOpening ??= _openComp();
++    try {
++      return await opening;
++    } catch (_) {
++      if (identical(_compOpening, opening)) _compOpening = null;
++      rethrow;
++    }
++  }
++
++  static bool _smoothOf(comp.CompSettings c) {
++    final hz = c.output.refresh;
++    return hz == null || hz > _standardRefresh;
++  }
++
++  @override
++  Future<bool> getSmoothMotionAvailable() => _hasRefreshChoice();
++
++  @override
++  Future<bool> getSmoothMotion() async {
++    try {
++      return _smoothOf(await _comp());
++    } catch (e, stackTrace) {
++      AppLogger.e("Error reading the refresh rate: $e", stack: stackTrace);
++      return true;
++    }
++  }
++
++  @override
++  Future<void> setSmoothMotion(bool on) async {
++    try {
++      final output = (await _comp()).output;
++      if (on) {
++        output.clearRefresh();
++      } else {
++        output.setRefresh(_standardRefresh);
++      }
++    } catch (e, stackTrace) {
++      AppLogger.e("Failed to set the refresh rate: $e", stack: stackTrace);
++      throw const SetSmoothMotionException();
++    }
++  }
+ 
+   static Future<power.PowerSettings> _openPowerSettings() {
+     // Another app's namespace: reached under this app's manifest.
+@@ -185,6 +246,21 @@ class DisplayRepositoryImpl implements DisplayRepository {
+         } catch (e, stack) {
+           controller.addError(e, stack);
+         }
++        try {
++          final settings = await _comp();
++          subscriptions.add(
++            settings
++                .changes()
++                .where((c) => c is comp.OutputRefreshChange)
++                .listen(
++                  (_) =>
++                      controller.add(SmoothMotionChange(_smoothOf(settings))),
++                  onError: controller.addError,
++                ),
++          );
++        } catch (e, stack) {
++          AppLogger.e("No compositor settings to follow: $e", stack: stack);
++        }
+       },
+       onCancel: () async {
+         for (final s in subscriptions) {
+@@ -209,6 +285,9 @@ class DisplayRepositoryImpl implements DisplayRepository {
+       final opening = _opening;
+       _opening = null;
+       (await opening)?.settings.dispose();
++      final compOpening = _compOpening;
++      _compOpening = null;
++      (await compOpening)?.settings.dispose();
+       await _brightness.close();
+     } catch (e, stackTrace) {
+       AppLogger.e("Error closing DisplayRepository: $e", stack: stackTrace);
+diff --git a/lib/features/display/data/services/panel_modes.dart b/lib/features/display/data/services/panel_modes.dart
+new file mode 100644
+index 0000000..2ad0e5a
+--- /dev/null
++++ b/lib/features/display/data/services/panel_modes.dart
+@@ -0,0 +1,25 @@
++import 'dart:io';
++
++/// Whether a connected panel offers more than one refresh rate: its mode
++/// list (`/sys/class/drm/<card>-<connector>/modes`, preferred first) names
++/// its main resolution more than once.
++Future<bool> panelHasRefreshChoice({String drm = '/sys/class/drm'}) async {
++  try {
++    await for (final entry in Directory(drm).list()) {
++      final status = File('${entry.path}/status');
++      if (!await status.exists() ||
++          (await status.readAsString()).trim() != 'connected') {
++        continue;
++      }
++      final modes = (await File(
++        '${entry.path}/modes',
++      ).readAsLines()).where((l) => l.trim().isNotEmpty).toList();
++      if (modes.isNotEmpty && modes.where((m) => m == modes.first).length > 1) {
++        return true;
++      }
++    }
++  } on FileSystemException {
++    // No DRM here (a nested session, tests): no choice.
++  }
++  return false;
++}
+diff --git a/lib/features/display/presentation/screens/display_screen.dart b/lib/features/display/presentation/screens/display_screen.dart
+index 7aa164c..ee08b1e 100644
+--- a/lib/features/display/presentation/screens/display_screen.dart
++++ b/lib/features/display/presentation/screens/display_screen.dart
+@@ -142,6 +142,50 @@ class DisplayScreen extends StatelessWidget {
+                     ),
+                   ],
+                 ),
++
++                // Refresh rate, only on a panel with more than one
++                BlocBuilder<DisplayBloc, DisplayState>(
++                  buildWhen: (a, b) =>
++                      a.isSmoothMotionAvailable != b.isSmoothMotionAvailable ||
++                      a.isSmoothMotion != b.isSmoothMotion,
++                  builder: (context, state) => !state.isSmoothMotionAvailable
++                      ? const SizedBox.shrink()
++                      : Column(
++                          crossAxisAlignment: CrossAxisAlignment.start,
++                          children: [
++                            MechanixListTile(
++                              contentPadding: const EdgeInsets.symmetric(
++                                vertical: 18,
++                                horizontal: 24,
++                              ),
++                              labelText: l10n.smoothMotion,
++                              onTap: () => context.read<DisplayBloc>().add(
++                                SetSmoothMotion(!state.isSmoothMotion),
++                              ),
++                              trailingWidgets: [
++                                MechanixSwitch(
++                                  key: const ValueKey('smooth_motion'),
++                                  value: state.isSmoothMotion,
++                                  onChanged: (v) => context
++                                      .read<DisplayBloc>()
++                                      .add(SetSmoothMotion(v)),
++                                ),
++                              ],
++                            ),
++                            Padding(
++                              padding: const EdgeInsets.symmetric(
++                                horizontal: 24,
++                              ),
++                              child: Text(
++                                l10n.smoothMotionHint,
++                                style: theme.textTheme.bodyMedium?.copyWith(
++                                  color: theme.colorScheme.onSurfaceVariant,
++                                ),
++                              ),
++                            ),
++                          ],
++                        ),
++                ),
+               ],
+             ),
+           ),
+diff --git a/lib/generated/comp.dart b/lib/generated/comp.dart
+new file mode 100644
+index 0000000..e2ad300
+--- /dev/null
++++ b/lib/generated/comp.dart
+@@ -0,0 +1,206 @@
++// Generated by mxconfig-codegen from `org.mechanix.comp` (schema v1). Do not edit.
++
++import 'dart:core' as $core;
++
++import 'package:mxconfig_dart/mxconfig.dart' as $mx;
++
++/// The values `output.transform` accepts.
++enum OutputTransform {
++  normal('normal'),
++  $90('90'),
++  $180('180'),
++  $270('270'),
++  flipped('flipped'),
++  flipped90('flipped-90'),
++  flipped180('flipped-180'),
++  flipped270('flipped-270');
++
++  const OutputTransform(this.value);
++
++  /// The value as written in the schema.
++  final $core.String value;
++
++  /// The value spelled `text` in the schema, if any.
++  static OutputTransform? parse($core.String? text) => switch (text) {
++        'normal' => OutputTransform.normal,
++        '90' => OutputTransform.$90,
++        '180' => OutputTransform.$180,
++        '270' => OutputTransform.$270,
++        'flipped' => OutputTransform.flipped,
++        'flipped-90' => OutputTransform.flipped90,
++        'flipped-180' => OutputTransform.flipped180,
++        'flipped-270' => OutputTransform.flipped270,
++        _ => null,
++      };
++}
++
++/// The namespace this client reads and writes.
++const $core.String _namespace = 'org.mechanix.comp';
++
++/// The schema text, which the client reads with.
++const $core.String _schema =
++    'namespace = "org.mechanix.comp"\n'
++    'version = 1\n'
++    'dir = "mechanix/comp"\n'
++    '\n'
++    '[groups.output]\n'
++    'label = "Display"\n'
++    '\n'
++    '[keys.output.scale]\n'
++    'type = "float"\n'
++    'min = 0.1\n'
++    'max = 10.0\n'
++    'env = "MECHA_SCALE"\n'
++    'label = "Scale"\n'
++    'description = "Every output\'s scale. Unset follows the panel\'s DPI, or the host window when nested."\n'
++    '\n'
++    '[keys.output.transform]\n'
++    'type = "enum"\n'
++    'values = ["normal", "90", "180", "270", "flipped", "flipped-90", "flipped-180", "flipped-270"]\n'
++    'env = "MECHA_TRANSFORM"\n'
++    'label = "Rotation"\n'
++    'description = "Every output\'s rotation, counter-clockwise, and whether it is flipped. Unset keeps the panel\'s own orientation, or the host window\'s when nested."\n'
++    '\n'
++    '[keys.output.refresh]\n'
++    'type = "integer"\n'
++    'min = 1\n'
++    'max = 1000\n'
++    'env = "MECHA_REFRESH"\n'
++    'label = "Refresh rate"\n'
++    'description = "Every output\'s refresh rate in Hz: the mode nearest to it at the output\'s preferred resolution. Unset uses the preferred mode."\n';
++
++/// A typed handle on `org.mechanix.comp`.
++class CompSettings {
++  CompSettings._(this.settings);
++
++  /// The untyped handle: its schema, revision and diagnostics.
++  final $mx.Settings settings;
++
++  /// Open the namespace with the schema it was generated from.
++  static $core.Future<CompSettings> open({$core.String? libraryPath}) async =>
++      CompSettings._(await $mx.Settings.open(_namespace,
++          schema: _schema, libraryPath: libraryPath));
++
++  /// Every change as a typed [CompSettingsChange].
++  $core.Stream<CompSettingsChange> changes() =>
++      settings.watchTyped(CompSettingsChange.from, CompSettingsChange.fromAsset);
++
++  /// Edits to several keys, written together as one batch.
++  CompSettingsEdit edit() => CompSettingsEdit._(settings.edit());
++
++  /// The `output` group.
++  Output get output => Output._(settings);
++}
++
++/// Edits to `org.mechanix.comp`, written together by [write].
++class CompSettingsEdit {
++  CompSettingsEdit._(this._edit);
++
++  final $mx.SettingsEdit _edit;
++
++  /// Every output's refresh rate in Hz: the mode nearest to it at the output's preferred resolution. Unset uses the preferred mode. `$MECHA_REFRESH` overrides it.
++  CompSettingsEdit outputRefresh($core.int value) => this.._edit.setInt('output.refresh', value);
++
++  /// Unset `output.refresh`, so a lower layer or the default applies.
++  CompSettingsEdit clearOutputRefresh() => this.._edit.clear('output.refresh');
++
++  /// Every output's scale. Unset follows the panel's DPI, or the host window when nested. `$MECHA_SCALE` overrides it.
++  CompSettingsEdit outputScale($core.double value) => this.._edit.setDouble('output.scale', value);
++
++  /// Unset `output.scale`, so a lower layer or the default applies.
++  CompSettingsEdit clearOutputScale() => this.._edit.clear('output.scale');
++
++  /// Every output's rotation, counter-clockwise, and whether it is flipped. Unset keeps the panel's own orientation, or the host window's when nested. `$MECHA_TRANSFORM` overrides it.
++  CompSettingsEdit outputTransform(OutputTransform value) => this.._edit.setString('output.transform', value.value);
++
++  /// Unset `output.transform`, so a lower layer or the default applies.
++  CompSettingsEdit clearOutputTransform() => this.._edit.clear('output.transform');
++
++  /// Write the edits as one batch.
++  void write() => _edit.write();
++}
++
++/// The `output` group of `org.mechanix.comp`.
++class Output {
++  Output._(this.settings);
++
++  final $mx.Settings settings;
++
++  /// Every output's refresh rate in Hz: the mode nearest to it at the output's preferred resolution. Unset uses the preferred mode. `$MECHA_REFRESH` overrides it.
++  $core.int? get refresh => settings.getInt('output.refresh');
++
++  /// Set it for the user.
++  void setRefresh($core.int value) => settings.setInt('output.refresh', value);
++
++  /// Unset it, so a lower layer or the default applies.
++  void clearRefresh() => settings.clear('output.refresh');
++
++  /// Every output's scale. Unset follows the panel's DPI, or the host window when nested. `$MECHA_SCALE` overrides it.
++  $core.double? get scale => settings.getDouble('output.scale');
++
++  /// Set it for the user.
++  void setScale($core.double value) => settings.setDouble('output.scale', value);
++
++  /// Unset it, so a lower layer or the default applies.
++  void clearScale() => settings.clear('output.scale');
++
++  /// Every output's rotation, counter-clockwise, and whether it is flipped. Unset keeps the panel's own orientation, or the host window's when nested. `$MECHA_TRANSFORM` overrides it.
++  OutputTransform? get transform => OutputTransform.parse(settings.getString('output.transform'));
++
++  /// Set it for the user.
++  void setTransform(OutputTransform value) => settings.setString('output.transform', value.value);
++
++  /// Unset it, so a lower layer or the default applies.
++  void clearTransform() => settings.clear('output.transform');
++}
++
++/// A change in `org.mechanix.comp`, with the key's new value in its type.
++sealed class CompSettingsChange<T> {
++  const CompSettingsChange(this.value);
++
++  final T value;
++
++  @$core.override
++  $core.bool operator ==($core.Object other) =>
++      other.runtimeType == runtimeType && other is CompSettingsChange && other.value == value;
++
++  @$core.override
++  $core.int get hashCode => $core.Object.hash(runtimeType, value);
++
++  /// [change] as a typed change, if it is for one of these keys.
++  static CompSettingsChange? from($mx.Change change) => switch (change.key) {
++        'output.refresh' => OutputRefreshChange(change.intValue),
++        'output.scale' => OutputScaleChange(change.doubleValue),
++        'output.transform' => OutputTransformChange(OutputTransform.parse(change.stringValue)),
++        _ => null,
++      };
++
++  /// The typed change for asset [id], if it is one of these assets.
++  static CompSettingsChange? fromAsset($core.String id) => switch (id) {
++        _ => null,
++      };
++}
++
++/// `output.refresh` changed.
++final class OutputRefreshChange extends CompSettingsChange<$core.int?> {
++  const OutputRefreshChange(super.value);
++
++  @$core.override
++  $core.String toString() => 'output.refresh = $value';
++}
++
++/// `output.scale` changed.
++final class OutputScaleChange extends CompSettingsChange<$core.double?> {
++  const OutputScaleChange(super.value);
++
++  @$core.override
++  $core.String toString() => 'output.scale = $value';
++}
++
++/// `output.transform` changed.
++final class OutputTransformChange extends CompSettingsChange<OutputTransform?> {
++  const OutputTransformChange(super.value);
++
++  @$core.override
++  $core.String toString() => 'output.transform = $value';
++}
+diff --git a/lib/l10n/app_en.arb b/lib/l10n/app_en.arb
+index 62156de..d36a487 100644
+--- a/lib/l10n/app_en.arb
++++ b/lib/l10n/app_en.arb
+@@ -745,6 +745,9 @@
+   "screenOffTwoMinutes": "2 minutes",
+   "screenOffFiveMinutes": "5 minutes",
+   "screenOffNever": "Never",
++  "smoothMotion": "Smooth motion",
++  "smoothMotionHint": "Uses the panel's highest refresh rate. Off runs at 60 Hz, which saves battery.",
++  "failedToUpdateSmoothMotion": "Failed to change the refresh rate.",
+   "performance": "Performance",
+   "performanceProfile": "Profile",
+   "performanceAdvanced": "Advanced",
+diff --git a/lib/l10n/app_localizations.dart b/lib/l10n/app_localizations.dart
+index 96cb31d..6e3b32a 100644
+--- a/lib/l10n/app_localizations.dart
++++ b/lib/l10n/app_localizations.dart
+@@ -2062,6 +2062,24 @@ abstract class AppLocalizations {
+   /// **'Never'**
+   String get screenOffNever;
+ 
++  /// No description provided for @smoothMotion.
++  ///
++  /// In en, this message translates to:
++  /// **'Smooth motion'**
++  String get smoothMotion;
++
++  /// No description provided for @smoothMotionHint.
++  ///
++  /// In en, this message translates to:
++  /// **'Uses the panel\'s highest refresh rate. Off runs at 60 Hz, which saves battery.'**
++  String get smoothMotionHint;
++
++  /// No description provided for @failedToUpdateSmoothMotion.
++  ///
++  /// In en, this message translates to:
++  /// **'Failed to change the refresh rate.'**
++  String get failedToUpdateSmoothMotion;
++
+   /// No description provided for @performance.
+   ///
+   /// In en, this message translates to:
+diff --git a/lib/l10n/app_localizations_en.dart b/lib/l10n/app_localizations_en.dart
+index ad422af..962684b 100644
+--- a/lib/l10n/app_localizations_en.dart
++++ b/lib/l10n/app_localizations_en.dart
+@@ -1094,6 +1094,16 @@ class AppLocalizationsEn extends AppLocalizations {
+   @override
+   String get screenOffNever => 'Never';
+ 
++  @override
++  String get smoothMotion => 'Smooth motion';
++
++  @override
++  String get smoothMotionHint =>
++      'Uses the panel\'s highest refresh rate. Off runs at 60 Hz, which saves battery.';
++
++  @override
++  String get failedToUpdateSmoothMotion => 'Failed to change the refresh rate.';
++
+   @override
+   String get performance => 'Performance';
+ 
+diff --git a/packaging/mxconfig/org.mechanix.settings.toml b/packaging/mxconfig/org.mechanix.settings.toml
+index 3f820f8..9c34275 100644
+--- a/packaging/mxconfig/org.mechanix.settings.toml
++++ b/packaging/mxconfig/org.mechanix.settings.toml
+@@ -15,3 +15,8 @@ access = "read-write"
+ [[settings]]
+ namespace = "org.mechanix.input"
+ access = "read-write"
++
++# Display: the compositor's refresh rate (output.refresh).
++[[settings]]
++namespace = "org.mechanix.comp"
++access = "read-write"
+diff --git a/schema/org.mechanix.comp.toml b/schema/org.mechanix.comp.toml
+new file mode 100644
+index 0000000..717f09e
+--- /dev/null
++++ b/schema/org.mechanix.comp.toml
+@@ -0,0 +1,29 @@
++namespace = "org.mechanix.comp"
++version = 1
++dir = "mechanix/comp"
++
++[groups.output]
++label = "Display"
++
++[keys.output.scale]
++type = "float"
++min = 0.1
++max = 10.0
++env = "MECHA_SCALE"
++label = "Scale"
++description = "Every output's scale. Unset follows the panel's DPI, or the host window when nested."
++
++[keys.output.transform]
++type = "enum"
++values = ["normal", "90", "180", "270", "flipped", "flipped-90", "flipped-180", "flipped-270"]
++env = "MECHA_TRANSFORM"
++label = "Rotation"
++description = "Every output's rotation, counter-clockwise, and whether it is flipped. Unset keeps the panel's own orientation, or the host window's when nested."
++
++[keys.output.refresh]
++type = "integer"
++min = 1
++max = 1000
++env = "MECHA_REFRESH"
++label = "Refresh rate"
++description = "Every output's refresh rate in Hz: the mode nearest to it at the output's preferred resolution. Unset uses the preferred mode."
+diff --git a/test/features/display/blocs/display_bloc_test.dart b/test/features/display/blocs/display_bloc_test.dart
+index 4effc92..623e599 100644
+--- a/test/features/display/blocs/display_bloc_test.dart
++++ b/test/features/display/blocs/display_bloc_test.dart
+@@ -28,6 +28,10 @@ void main() {
+     when(
+       () => mockRepository.getAutoBrightnessAvailable(),
+     ).thenAnswer((_) async => true);
++    when(
++      () => mockRepository.getSmoothMotionAvailable(),
++    ).thenAnswer((_) async => false);
++    when(() => mockRepository.getSmoothMotion()).thenAnswer((_) async => true);
+     displayBloc = DisplayBloc(mockRepository);
+   });
+ 
+@@ -377,4 +381,36 @@ void main() {
+       expect(displayBloc.state.isAutoBrightnessAvailable, isFalse);
+     });
+   });
++
++  group('SetSmoothMotion', () {
++    blocTest<DisplayBloc, DisplayState>(
++      'switches at once',
++      build: () {
++        when(
++          () => mockRepository.setSmoothMotion(false),
++        ).thenAnswer((_) async {});
++        return displayBloc;
++      },
++      act: (bloc) => bloc.add(const SetSmoothMotion(false)),
++      expect: () => [const DisplayState(isSmoothMotion: false)],
++    );
++
++    blocTest<DisplayBloc, DisplayState>(
++      'a failed write goes back and says so',
++      build: () {
++        when(
++          () => mockRepository.setSmoothMotion(false),
++        ).thenThrow(const SetSmoothMotionException());
++        return displayBloc;
++      },
++      act: (bloc) => bloc.add(const SetSmoothMotion(false)),
++      expect: () => [
++        const DisplayState(isSmoothMotion: false),
++        const DisplayState(
++          status: DisplayStatus.error,
++          error: DisplayError.setSmoothMotionFailed,
++        ),
++      ],
++    );
++  });
+ }
+diff --git a/test/features/display/data/panel_modes_test.dart b/test/features/display/data/panel_modes_test.dart
+new file mode 100644
+index 0000000..d06d4bf
+--- /dev/null
++++ b/test/features/display/data/panel_modes_test.dart
+@@ -0,0 +1,34 @@
++import 'dart:io';
++
++import 'package:flutter_test/flutter_test.dart';
++import 'package:mechanix_settings/features/display/data/services/panel_modes.dart';
++
++void main() {
++  late Directory drm;
++
++  setUp(() => drm = Directory.systemTemp.createTempSync('drm'));
++  tearDown(() => drm.deleteSync(recursive: true));
++
++  void connector(String name, String status, List<String> modes) {
++    final dir = Directory('${drm.path}/$name')..createSync();
++    File('${dir.path}/status').writeAsStringSync('$status\n');
++    File(
++      '${dir.path}/modes',
++    ).writeAsStringSync(modes.map((m) => '$m\n').join());
++  }
++
++  test('two rates at the main resolution give a choice', () async {
++    connector('card1-DP-1', 'disconnected', []);
++    connector('card1-DSI-1', 'connected', ['1080x1920', '1080x1920']);
++    expect(await panelHasRefreshChoice(drm: drm.path), isTrue);
++  });
++
++  test('one rate, or other resolutions only, give none', () async {
++    connector('card1-DSI-1', 'connected', ['1080x1920', '720x1280']);
++    expect(await panelHasRefreshChoice(drm: drm.path), isFalse);
++  });
++
++  test('no DRM gives none', () async {
++    expect(await panelHasRefreshChoice(drm: '${drm.path}/missing'), isFalse);
++  });
++}
+diff --git a/test/features/display/data/repositories/display_repository_impl_test.dart b/test/features/display/data/repositories/display_repository_impl_test.dart
+index 6a5731f..b7397b5 100644
+--- a/test/features/display/data/repositories/display_repository_impl_test.dart
++++ b/test/features/display/data/repositories/display_repository_impl_test.dart
+@@ -6,6 +6,7 @@ import 'package:mechanix_settings/core/exceptions/display_exceptions.dart';
+ import 'package:mechanix_settings/features/display/data/models/display_change.dart';
+ import 'package:mechanix_settings/features/display/data/repositories/display_repository_impl.dart';
+ import 'package:mechanix_settings/features/display/data/services/brightness_service.dart';
++import 'package:mechanix_settings/generated/comp.dart' show CompSettings;
+ import 'package:mechanix_settings/generated/power.dart' show PowerSettings;
+ import 'package:mxconfig_dart/testing.dart';
+ 
+@@ -63,16 +64,20 @@ void main() {
+   late Directory tempDir;
+   late FakeBrightnessService brightness;
+   late DisplayRepositoryImpl repository;
++  late CompSettings comp;
+   late PowerSettings power;
+ 
+   setUp(() async {
+     tempDir = Directory.systemTemp.createTempSync('display-repo');
+     await useUserDir(tempDir.path);
+     power = await PowerSettings.open();
++    comp = await CompSettings.open();
+     brightness = FakeBrightnessService();
+     repository = DisplayRepositoryImpl(
+       brightness: brightness,
+       openPower: () async => power,
++      openComp: () async => comp,
++      hasRefreshChoice: () async => true,
+     );
+     await repository.init();
+   });
+@@ -202,4 +207,26 @@ void main() {
+     await repo.close();
+     expect(brightness.closed, isTrue);
+   });
++
++  group('Smooth motion', () {
++    test('on unless the compositor is held to 60 Hz', () async {
++      expect(await repository.getSmoothMotionAvailable(), isTrue);
++      expect(await repository.getSmoothMotion(), isTrue);
++      await repository.setSmoothMotion(false);
++      expect(comp.output.refresh, 60);
++      expect(await repository.getSmoothMotion(), isFalse);
++      await repository.setSmoothMotion(true);
++      expect(comp.output.refresh, isNull);
++    });
++
++    test('follows the compositor setting', () async {
++      final next = repository.changes().firstWhere(
++        (c) => c is SmoothMotionChange,
++      );
++      await pumpEventQueue();
++      comp.output.setRefresh(60);
++      final change = await next.timeout(const Duration(seconds: 5));
++      expect((change as SmoothMotionChange).value, isFalse);
++    });
++  });
+ }
+diff --git a/test/features/display/presentation/screens/display_screen_test.dart b/test/features/display/presentation/screens/display_screen_test.dart
+index 3758e40..4a7d469 100644
+--- a/test/features/display/presentation/screens/display_screen_test.dart
++++ b/test/features/display/presentation/screens/display_screen_test.dart
+@@ -34,6 +34,10 @@ void main() {
+     when(
+       () => mockRepository.getAutoBrightnessAvailable(),
+     ).thenAnswer((_) async => true);
++    when(
++      () => mockRepository.getSmoothMotionAvailable(),
++    ).thenAnswer((_) async => false);
++    when(() => mockRepository.getSmoothMotion()).thenAnswer((_) async => true);
+     when(() => mockRepository.setBrightness(any())).thenAnswer((_) async {});
+     displayBloc = DisplayBloc(mockRepository);
+   });
+@@ -181,4 +185,24 @@ void main() {
+       findsOneWidget,
+     );
+   });
++
++  testWidgets('offers smooth motion on a panel with a choice', (tester) async {
++    when(
++      () => mockRepository.getSmoothMotionAvailable(),
++    ).thenAnswer((_) async => true);
++    when(() => mockRepository.setSmoothMotion(false)).thenAnswer((_) async {});
++    // Created in the test zone, so its events run on the clock pumpAndSettle drives.
++    final bloc = DisplayBloc(mockRepository)..add(const LoadDisplaySettings());
++    addTearDown(bloc.close);
++    await tester.pumpWidget(buildTestWidget(bloc));
++    await tester.pumpAndSettle();
++
++    final l10n = AppLocalizations.of(
++      tester.element(find.byType(DisplayScreen)),
++    )!;
++    expect(find.text(l10n.smoothMotion), findsOneWidget);
++    await tester.tap(find.byKey(const ValueKey('smooth_motion')));
++    await tester.pumpAndSettle();
++    verify(() => mockRepository.setSmoothMotion(false)).called(1);
++  });
+ }
