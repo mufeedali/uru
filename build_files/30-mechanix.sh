@@ -27,12 +27,12 @@ if [[ "${mxpin_stat}" != "mxpin:root 4555" ]]; then
 fi
 
 # ---------------------------------------------------------------------------
-# 2. Mechanix Flutter apps and their shared engine from Mecha's
-#    Fedora 44 RPM channel. Strict includepkgs allowlist (no priority=1) prevents
-#    Comet kernel, firmware, compositor, or legacy daemons from entering.
+# 2. Mechanix Flutter apps and the engine's ICU data from Mecha's Fedora 44 RPM
+#    channel, with Uru's engine build (packages/mechanix-flutter-engine). Strict
+#    includepkgs allowlist (no priority=1) prevents Comet kernel, firmware,
+#    compositor, or legacy daemons from entering.
 # ---------------------------------------------------------------------------
 mechanix_apps=(
-    mechanix-flutter-engine
     mechanix-flutter-engine-data
     mechanix-files
     mechanix-terminal
@@ -52,8 +52,13 @@ dnf5 -y install --setopt=install_weak_deps=False \
     --setopt=mecha-apps.repo_gpgcheck=1 \
     --setopt=mecha-apps.gpgkey=file:///tmp/mecha-signing-key.asc \
     --setopt="mecha-apps.includepkgs=${includepkgs}" \
+    /packages/mechanix-flutter-engine/*.rpm \
     "${mechanix_apps[@]}"
 rm -f /tmp/mecha-signing-key.asc
+
+# Uru's engine build, not Mecha's prebuilt embedder: without it Flutter apps are capped at 60 fps.
+grep -q FlutterDesktopViewWaitForEvents /usr/lib64/libflutter_elinux_wayland.so \
+    || { echo "ERROR: libflutter_elinux_wayland.so is not Uru's patched embedder" >&2; exit 1; }
 
 # Uru's own mechanix-settings build (packages/mechanix-settings); needs the engine above.
 dnf5 -y install --setopt=install_weak_deps=False /packages/mechanix-settings/*.rpm

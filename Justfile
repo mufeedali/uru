@@ -32,6 +32,11 @@ check:
         [[ "${REPO:-}" != *armada-os/armada* || "${COMMIT}" == "${armada}" ]] \
           || { echo "${pin} COMMIT ${COMMIT} != ARMADA_COMMIT ${armada}" >&2; exit 1; } )
     done
+    # Apps' AOT snapshots only run on the engine they were built against.
+    ( source packages/mechanix-flutter-engine/PIN.env; engine="${FLUTTER_ELINUX_VERSION}"
+      source packages/mechanix-settings/PIN.env
+      [[ "${FLUTTER_ELINUX_VERSION}" == "${engine}" ]] \
+        || { echo "mechanix-settings FLUTTER_ELINUX_VERSION ${FLUTTER_ELINUX_VERSION} != engine ${engine}" >&2; exit 1; } )
     jq . system_files/etc/containers/policy.json >/dev/null
     packages/package-hash.sh --all
     echo "All checks passed."

@@ -188,6 +188,14 @@ RUN bash /build/packages/uru-update/build.sh
 FROM scratch AS uru-update
 COPY --from=uru-update-build /work/out/ /
 
+# mechanix-flutter-engine (embedder rebuilt with vsync patches; replaces Mecha's canary RPM)
+FROM nfpm-base AS mechanix-flutter-engine-build
+COPY mechanix-flutter-engine /build/packages/mechanix-flutter-engine
+RUN bash /build/packages/mechanix-flutter-engine/build.sh
+
+FROM scratch AS mechanix-flutter-engine
+COPY --from=mechanix-flutter-engine-build /work/out/ /
+
 # mechanix-settings (Dhanish's feat/nm + uru/patches; replaces Mecha's canary RPM)
 FROM nfpm-base AS mechanix-settings-build
 COPY mechanix-settings /build/packages/mechanix-settings

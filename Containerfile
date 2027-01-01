@@ -51,6 +51,7 @@ ARG AUDIO_TOPOLOGY_REF
 ARG IWD_REF
 ARG URU_LEDS_REF
 ARG URU_UPDATE_REF
+ARG MECHANIX_FLUTTER_ENGINE_REF
 ARG MECHANIX_SETTINGS_REF
 ARG USB_SIGNALLER_REF
 ARG IIO_SENSOR_PROXY_REF
@@ -100,6 +101,7 @@ FROM ${AUDIO_TOPOLOGY_REF} AS audio-topology
 FROM ${IWD_REF} AS iwd
 FROM ${URU_LEDS_REF} AS uru-leds
 FROM ${URU_UPDATE_REF} AS uru-update
+FROM ${MECHANIX_FLUTTER_ENGINE_REF} AS mechanix-flutter-engine
 FROM ${MECHANIX_SETTINGS_REF} AS mechanix-settings
 FROM ${USB_SIGNALLER_REF} AS usb-signaller
 FROM ${IIO_SENSOR_PROXY_REF} AS iio-sensor-proxy
@@ -186,6 +188,7 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=iwd,source=/,target=/packages/iwd \
     --mount=type=bind,from=uru-leds,source=/,target=/packages/uru-leds \
     --mount=type=bind,from=uru-update,source=/,target=/packages/uru-update \
+    --mount=type=bind,from=mechanix-flutter-engine,source=/,target=/packages/mechanix-flutter-engine \
     --mount=type=bind,from=mechanix-settings,source=/,target=/packages/mechanix-settings \
     --mount=type=bind,from=usb-signaller,source=/,target=/packages/usb-signaller \
     --mount=type=bind,from=iio-sensor-proxy,source=/,target=/packages/iio-sensor-proxy \
