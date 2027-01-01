@@ -4,7 +4,7 @@ Fixes are developed in RP6 patch repos under `/home/mufeed/Projects/rp6/` or ups
 
 ## Issues
 
-- **Flutter engine:** built by `packages/mechanix-flutter-engine` from `mufeedali/mechanix-flutter-engine` (`uru` branch), which patches the flutter-elinux 3.47.1 Wayland embedder: vsync, an event-driven main loop, upstream's scaled-touch fixes and fractional scaling. Apps run at the display's scale; the build strips `-s 1` from Mecha's app entries.
+- **Flutter engine:** built by `packages/mechanix-flutter-engine` from `mufeedali/mechanix-flutter-engine` (`uru` branch), which builds the Wayland embedder from Mecha's flutter-embedded-linux `master` (vsync, fractional scaling, texture damage and Wayland handles for webview_cef) with two patches: the released `FlutterDesktopViewProperties` layout and an event-driven main loop. Apps run at the display's scale; the build strips `-s 1` from Mecha's app entries.
 - **mechanix-browser:** CEF Terms dialog is a separate ~600×508 native window, taller than RP6's ~396px logical work area; needs clamping/scrolling/responsive layout. Forced OSK shrinks Browser to ~766×166 and cached `_baseHeight`/`OverflowBox` clips content.
 - **mechanix-clock:** fixed-height layout clips timer buttons at RP6 logical size; make responsive/scrollable.
 - **mechanix-files packaging:** RPM omits `libaudioplayers_elinux_plugin.so` and `libvideo_player_elinux_plugin.so` (tracked ELF gap). Fix: add both bundle plugin libraries to `packaging/nfpm/nfpm.yaml`.
