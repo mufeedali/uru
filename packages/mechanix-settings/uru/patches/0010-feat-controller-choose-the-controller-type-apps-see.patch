@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Mufeed Ali <me@mufeed.dev>
 Date: Sat, 26 Dec 2026 16:04:23 +0530
-Subject: [PATCH] feat(controller): choose the controller type apps see
+Subject: [PATCH 10/14] feat(controller): choose the controller type apps see
 
 A Controller page, shown when InputPlumber manages the device's controller: Xbox Series, Xbox 360 or
 DualSense (gyro and a touchpad). The choice is a user setting in a new app namespace,
@@ -71,7 +71,7 @@ index a416d2f..733d3c4 100644
            create: (context) =>
                LockScreenBloc(context.read<LockScreenRepository>())
 diff --git a/lib/app_repositories.dart b/lib/app_repositories.dart
-index b4739a6..9db8249 100644
+index 598800a..5e0b1fa 100644
 --- a/lib/app_repositories.dart
 +++ b/lib/app_repositories.dart
 @@ -15,6 +15,8 @@ import 'package:mechanix_settings/features/lighting/data/repositories/lighting_r

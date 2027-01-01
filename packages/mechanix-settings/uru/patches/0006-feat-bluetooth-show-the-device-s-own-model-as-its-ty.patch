@@ -1,7 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Mufeed Ali <me@mufeed.dev>
 Date: Sat, 26 Dec 2026 14:53:53 +0530
-Subject: [PATCH] feat(bluetooth): show the device's own model as its type
+Subject: [PATCH 06/14] feat(bluetooth): show the device's own model as its
+ type
 
 About Device showed a Comet icon and COMET on every device. Show hostnamed's HardwareModel instead,
 and hide the row when it is unknown.

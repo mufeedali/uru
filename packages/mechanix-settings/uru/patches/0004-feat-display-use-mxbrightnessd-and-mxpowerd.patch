@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Mufeed Ali <me@mufeed.dev>
 Date: Sat, 26 Dec 2026 14:05:10 +0530
-Subject: [PATCH] feat(display): use mxbrightnessd and mxpowerd
+Subject: [PATCH 04/14] feat(display): use mxbrightnessd and mxpowerd
 
 Brightness and automatic brightness go to mxbrightnessd over D-Bus, which owns the backlight and the
 curve, and follow changes made elsewhere. The automatic switch is shown only with a light sensor.
@@ -794,7 +794,7 @@ index 05faeb4..c69b7cc 100644
      dst: /usr/share/icons/hicolor/48x48/apps/org.mechanix.settings.png
  
 diff --git a/pubspec.lock b/pubspec.lock
-index 496cca4..f474a31 100644
+index f76fa3e..055c30b 100644
 --- a/pubspec.lock
 +++ b/pubspec.lock
 @@ -411,8 +411,8 @@ packages:

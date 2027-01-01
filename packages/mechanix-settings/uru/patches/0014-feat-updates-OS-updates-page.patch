@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Mufeed Ali <me@mufeed.dev>
 Date: Thu, 31 Dec 2026 00:29:31 +0530
-Subject: [PATCH] feat(updates): OS updates page
+Subject: [PATCH 14/14] feat(updates): OS updates page
 
 An Updates page on the device's OS update service (system bus): the running version, checking for
 an update, downloading and installing it with its progress, restarting to finish, the channel to
@@ -58,7 +58,7 @@ index 2782706..0bcd620 100644
            create: (context) =>
                LockScreenBloc(context.read<LockScreenRepository>())
 diff --git a/lib/app_repositories.dart b/lib/app_repositories.dart
-index 1f7e9a1..ee3fadc 100644
+index 375f639..e2dccf8 100644
 --- a/lib/app_repositories.dart
 +++ b/lib/app_repositories.dart
 @@ -19,6 +19,7 @@ import 'package:mechanix_settings/features/controller/data/repositories/controll

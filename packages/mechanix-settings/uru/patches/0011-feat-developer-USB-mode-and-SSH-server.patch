@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Mufeed Ali <me@mufeed.dev>
 Date: Sat, 26 Dec 2026 16:10:55 +0530
-Subject: [PATCH 11/12] feat(developer): USB mode and SSH server
+Subject: [PATCH 11/14] feat(developer): USB mode and SSH server
 
 A Developer page: the USB mode through usb_moded's D-Bus API (served by usb-signaller and usb_moded;
 network/SSH, file transfer, tethering, charging only), switched until the next boot, and the SSH
@@ -54,7 +54,7 @@ index 733d3c4..7431ddd 100644
            create: (context) =>
                LockScreenBloc(context.read<LockScreenRepository>())
 diff --git a/lib/app_repositories.dart b/lib/app_repositories.dart
-index 9db8249..94b2c35 100644
+index 5e0b1fa..0b3ad7e 100644
 --- a/lib/app_repositories.dart
 +++ b/lib/app_repositories.dart
 @@ -17,6 +17,7 @@ import 'package:mechanix_settings/features/lock_screen/data/repositories/lock_sc
