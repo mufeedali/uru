@@ -159,7 +159,8 @@ desktop_pkgs=(
     wl-clipboard
     wlr-randr
 
-    # Fonts (NotoSansMono-SemiBold.ttf is also required by armada-splash)
+    # Fonts (NotoSansMono-SemiBold.ttf is also required by armada-splash). Without a serif
+    # font, fontconfig answers serif requests with Font Awesome's icon glyphs.
     fontawesome-fonts-all
     google-noto-color-emoji-fonts
     google-noto-sans-arabic-vf-fonts
@@ -169,6 +170,7 @@ desktop_pkgs=(
     google-noto-sans-mono-fonts
     google-noto-sans-thai-vf-fonts
     google-noto-sans-vf-fonts
+    google-noto-serif-vf-fonts
     jetbrains-mono-fonts
 )
 
