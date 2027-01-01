@@ -56,12 +56,22 @@ dnf5 -y install --setopt=install_weak_deps=False \
     "${mechanix_apps[@]}"
 rm -f /tmp/mecha-signing-key.asc
 
-# Uru's engine build, not Mecha's prebuilt embedder: without it Flutter apps are capped at 60 fps.
-grep -q FlutterDesktopViewWaitForEvents /usr/lib64/libflutter_elinux_wayland.so \
-    || { echo "ERROR: libflutter_elinux_wayland.so is not Uru's patched embedder" >&2; exit 1; }
+# Uru's engine build, not Mecha's prebuilt embedder: without it Flutter apps are capped at
+# 60 fps and need a forced scale of 1 to take touches in the right place.
+for symbol in FlutterDesktopViewWaitForEvents wp_fractional_scale_manager_v1; do
+    grep -q "${symbol}" /usr/lib64/libflutter_elinux_wayland.so \
+        || { echo "ERROR: libflutter_elinux_wayland.so is not Uru's patched embedder (no ${symbol})" >&2; exit 1; }
+done
 
 # Uru's own mechanix-settings build (packages/mechanix-settings); needs the engine above.
 dnf5 -y install --setopt=install_weak_deps=False /packages/mechanix-settings/*.rpm
+
+# With the embedder above, apps run at the display's scale rather than a forced -s 1.
+sed -i -E 's/^(Exec=.*mechanix_[a-z]+) -s 1( |$)/\1\2/' /usr/share/applications/org.mechanix.*.desktop
+if grep -l -E '^Exec=.* -s 1( |$)' /usr/share/applications/org.mechanix.*.desktop; then
+    echo "ERROR: Mechanix app entries above still force scale 1" >&2
+    exit 1
+fi
 
 # ---------------------------------------------------------------------------
 # 3. Verify ELF dynamic linkage (nfpm RPMs do not auto-generate library Requires)

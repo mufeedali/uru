@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Mufeed Ali <me@mufeed.dev>
 Date: Thu, 31 Dec 2026 00:08:11 +0530
-Subject: [PATCH 13/15] feat(display): smooth motion (refresh rate)
+Subject: [PATCH 13/16] feat(display): smooth motion (refresh rate)
 
 A Smooth motion switch on the Display page, shown when the connected panel lists more than one mode
 at its main resolution: on clears the compositor's output.refresh (org.mechanix.comp, schema from
@@ -991,3 +991,6 @@ index 3758e40..4a7d469 100644
 +    verify(() => mockRepository.setSmoothMotion(false)).called(1);
 +  });
  }
+-- 
+2.98.0
+

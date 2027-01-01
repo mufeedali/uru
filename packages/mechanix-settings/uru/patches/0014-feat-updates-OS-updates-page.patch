@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Mufeed Ali <me@mufeed.dev>
 Date: Thu, 31 Dec 2026 00:29:31 +0530
-Subject: [PATCH 14/15] feat(updates): OS updates page
+Subject: [PATCH 14/16] feat(updates): OS updates page
 
 An Updates page on the device's OS update service (system bus): the running version, checking for
 an update, downloading and installing it with its progress, restarting to finish, the channel to
@@ -1292,3 +1292,6 @@ index 0000000..23e2f85
 +    });
 +  });
 +}
+-- 
+2.98.0
+

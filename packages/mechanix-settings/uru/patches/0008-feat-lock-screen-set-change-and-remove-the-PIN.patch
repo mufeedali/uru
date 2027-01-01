@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Mufeed Ali <me@mufeed.dev>
 Date: Sat, 26 Dec 2026 15:44:27 +0530
-Subject: [PATCH 08/15] feat(lock-screen): set, change and remove the PIN
+Subject: [PATCH 08/16] feat(lock-screen): set, change and remove the PIN
 
 A Lock screen page on mechanix-launcher's mxpind (org.mechanix.Pin1): the PIN's state, setting or
 changing it (entered twice, 4 or 6 digits, sent to mxpind through a pipe) and removing it. mxpind
@@ -1703,3 +1703,6 @@ index 0000000..cf7afac
 +    verifyNever(() => bloc.add(any(that: isA<PinSetRequested>())));
 +  });
 +}
+-- 
+2.98.0
+

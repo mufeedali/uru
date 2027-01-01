@@ -1,0 +1,64 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mufeed Ali <me@mufeed.dev>
+Date: Fri, 1 Jan 2027 23:11:34 +0530
+Subject: [PATCH 16/16] fix(elinux): launch at the display's scale
+
+The Wayland embedder now places touches correctly on scaled outputs and supports fractional scales, so a forced scale factor of 1 is no longer needed to make touch work.
+---
+ elinux/runner/main.cc                       | 2 +-
+ org.mechanix.settings.BluetoothSend.desktop | 2 +-
+ org.mechanix.settings.BluetoothSend.service | 2 +-
+ org.mechanix.settings.desktop               | 2 +-
+ 4 files changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/elinux/runner/main.cc b/elinux/runner/main.cc
+index b114e1c..7c2d27d 100644
+--- a/elinux/runner/main.cc
++++ b/elinux/runner/main.cc
+@@ -17,7 +17,7 @@
+ 
+ int main(int argc, char **argv) {
+   // What follows a bare --bluetooth-send is the files to send, for Dart:
+-  // `mechanix_settings -s 1 --bluetooth-send a.jpg b.jpg`.
++  // `mechanix_settings --bluetooth-send a.jpg b.jpg`.
+   // --bluetooth-send-service is for Dart too: it gets the files over D-Bus.
+   int runner_argc = argc;
+   for (int i = 1; i < argc; i++) {
+diff --git a/org.mechanix.settings.BluetoothSend.desktop b/org.mechanix.settings.BluetoothSend.desktop
+index 3ce3c3e..96bc409 100644
+--- a/org.mechanix.settings.BluetoothSend.desktop
++++ b/org.mechanix.settings.BluetoothSend.desktop
+@@ -4,7 +4,7 @@ Name=Bluetooth
+ Name[hi]=ब्लूटूथ
+ Comment=Send files to a Bluetooth device
+ Icon=bluetooth
+-Exec=mechanix_settings -s 1 -a org.mechanix.settings.BluetoothSend --bluetooth-send %F
++Exec=mechanix_settings -a org.mechanix.settings.BluetoothSend --bluetooth-send %F
+ TryExec=mechanix_settings
+ Terminal=false
+ NoDisplay=true
+diff --git a/org.mechanix.settings.BluetoothSend.service b/org.mechanix.settings.BluetoothSend.service
+index 2f20dcc..118e066 100644
+--- a/org.mechanix.settings.BluetoothSend.service
++++ b/org.mechanix.settings.BluetoothSend.service
+@@ -1,3 +1,3 @@
+ [D-BUS Service]
+ Name=org.mechanix.settings.BluetoothSend
+-Exec=/usr/bin/mechanix_settings -s 1 -a org.mechanix.settings.BluetoothSend --bluetooth-send-service
++Exec=/usr/bin/mechanix_settings -a org.mechanix.settings.BluetoothSend --bluetooth-send-service
+diff --git a/org.mechanix.settings.desktop b/org.mechanix.settings.desktop
+index 076b047..4023ee1 100644
+--- a/org.mechanix.settings.desktop
++++ b/org.mechanix.settings.desktop
+@@ -2,7 +2,7 @@
+ Type=Application
+ Name=Mechanix Settings
+ Comment=Settings for Mechanix OS
+-Exec=mechanix_settings -s 1
++Exec=mechanix_settings
+ Icon=org.mechanix.settings
+ Terminal=false
+ Categories=Settings;System;
+-- 
+2.98.0
+
