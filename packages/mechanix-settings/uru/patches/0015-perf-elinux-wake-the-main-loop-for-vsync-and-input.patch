@@ -1,0 +1,84 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mufeed Ali <me@mufeed.dev>
+Date: Fri, 1 Jan 2027 18:33:12 +0530
+Subject: [PATCH 15/15] perf(elinux): wake the main loop for vsync and input
+
+The runner slept for up to a frame between dispatches, so vsync requests,
+input and platform tasks waited for it: scrolling ran at 60 fps on a
+120 Hz display. When the embedder provides FlutterDesktopViewWaitForEvents,
+sleep in it instead; it returns as soon as any of them arrives. Older
+embedders keep the timed loop.
+---
+ elinux/runner/flutter_window.cc | 24 ++++++++++++++++++++++++
+ elinux/runner/flutter_window.h  |  2 ++
+ 2 files changed, 26 insertions(+)
+
+diff --git a/elinux/runner/flutter_window.cc b/elinux/runner/flutter_window.cc
+index 0c5b639..ed8d5b6 100644
+--- a/elinux/runner/flutter_window.cc
++++ b/elinux/runner/flutter_window.cc
+@@ -4,13 +4,21 @@
+ 
+ #include "flutter_window.h"
+ 
++#include <algorithm>
+ #include <chrono>
+ #include <cmath>
++#include <cstdint>
+ #include <iostream>
+ #include <thread>
+ 
+ #include "flutter/generated_plugin_registrant.h"
+ 
++// Blocks until window events, engine work (a task or vsync request) or the
++// timeout. Weak: embedders without it keep the timed loop below.
++extern "C" __attribute__((weak)) void FlutterDesktopViewWaitForEvents(
++    FlutterDesktopViewRef view,
++    uint64_t timeout_nanos);
++
+ FlutterWindow::FlutterWindow(
+     const flutter::FlutterViewController::ViewProperties view_properties,
+     const flutter::DartProject project)
+@@ -29,6 +37,10 @@ bool FlutterWindow::OnCreate() {
+   // Register Flutter plugins.
+   RegisterPlugins(flutter_view_controller_->engine());
+ 
++  view_ = FlutterDesktopPluginRegistrarGetView(
++      flutter_view_controller_->engine()->GetRegistrarForPlugin(
++          "FlutterWindow"));
++
+   return true;
+ }
+ 
+@@ -39,6 +51,18 @@ void FlutterWindow::OnDestroy() {
+ }
+ 
+ void FlutterWindow::Run() {
++  if (FlutterDesktopViewWaitForEvents && view_) {
++    // Sleep until the next window event, engine task or vsync request.
++    while (flutter_view_controller_->view()->DispatchEvent()) {
++      auto wait_duration =
++          flutter_view_controller_->engine()->ProcessMessages();
++      FlutterDesktopViewWaitForEvents(
++          view_,
++          static_cast<uint64_t>(std::max(wait_duration.count(), int64_t{0})));
++    }
++    return;
++  }
++
+   // Main loop.
+   auto next_flutter_event_time =
+       std::chrono::steady_clock::time_point::clock::now();
+diff --git a/elinux/runner/flutter_window.h b/elinux/runner/flutter_window.h
+index 20b9cb8..5365c35 100644
+--- a/elinux/runner/flutter_window.h
++++ b/elinux/runner/flutter_window.h
+@@ -29,6 +29,8 @@ class FlutterWindow {
+   flutter::FlutterViewController::ViewProperties view_properties_;
+   flutter::DartProject project_;
+   std::unique_ptr<flutter::FlutterViewController> flutter_view_controller_;
++  // The view's C API handle, for calls the C++ wrapper doesn't cover.
++  FlutterDesktopViewRef view_ = nullptr;
+ };
+ 
+ #endif  // FLUTTER_WINDOW_

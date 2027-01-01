@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Mufeed Ali <me@mufeed.dev>
 Date: Sat, 26 Dec 2026 13:29:51 +0530
-Subject: [PATCH 03/14] feat(lighting): effects, per-light colours and speed
+Subject: [PATCH 03/15] feat(lighting): effects, per-light colours and speed
 
 The Lighting page follows uru-leds' effects: an Effect row opens the list (solid, per light,
 gradient, breathing, colour shift, wave, rainbow), each with its colours; moving effects get a

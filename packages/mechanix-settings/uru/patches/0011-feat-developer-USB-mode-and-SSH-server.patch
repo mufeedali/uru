@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Mufeed Ali <me@mufeed.dev>
 Date: Sat, 26 Dec 2026 16:10:55 +0530
-Subject: [PATCH 11/14] feat(developer): USB mode and SSH server
+Subject: [PATCH 11/15] feat(developer): USB mode and SSH server
 
 A Developer page: the USB mode through usb_moded's D-Bus API (served by usb-signaller and usb_moded;
 network/SSH, file transfer, tethering, charging only), switched until the next boot, and the SSH
