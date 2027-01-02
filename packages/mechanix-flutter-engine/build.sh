@@ -40,7 +40,7 @@ mkdir -p artifacts
 cp "${engine_dir}/libflutter_engine.so" artifacts/
 ./scripts/build-embedder.sh artifacts/libflutter_engine.so artifacts
 
-PKG_VERSION="${FLUTTER_ELINUX_VERSION}" PKG_RELEASE="1.uru.git${COMMIT:0:7}.fc44" PKG_ARCH=aarch64 \
+PKG_VERSION="${FLUTTER_ELINUX_VERSION}" PKG_RELEASE="1.uru.git${COMMIT:0:7}.fc45" PKG_ARCH=aarch64 \
     nfpm pkg --config packaging/nfpm/nfpm.yaml --packager rpm --target /work/out
 ls -lh /work/out
 

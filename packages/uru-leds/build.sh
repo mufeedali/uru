@@ -14,7 +14,7 @@ cargo test --locked --release
 cargo build --locked --release --target aarch64-unknown-linux-gnu
 
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-PKG_VERSION="${version}" PKG_RELEASE="1.fc44" PKG_ARCH=aarch64 \
+PKG_VERSION="${version}" PKG_RELEASE="1.fc45" PKG_ARCH=aarch64 \
     nfpm pkg --config packaging/nfpm.yaml --packager rpm --target /work/out
 ls -lh /work/out
 

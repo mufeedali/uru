@@ -27,7 +27,7 @@ export CARGO_INCREMENTAL=0 CARGO_NET_RETRY=10
 cargo test --locked --release
 cargo build --locked --release --target aarch64-unknown-linux-gnu
 
-PKG_VERSION="${VERSION}" PKG_RELEASE="1.uru.fc44" PKG_ARCH=aarch64 \
+PKG_VERSION="${VERSION}" PKG_RELEASE="1.uru.fc45" PKG_ARCH=aarch64 \
     nfpm pkg --config "${stage}/nfpm.yaml" --packager rpm --target /work/out
 ls -lh /work/out
 

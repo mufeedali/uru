@@ -36,8 +36,8 @@ armada_rpms=(
     /packages/scx-scheds/scx-scheds-[0-9]*.rpm
     /packages/dtbloader/dtbloader-*.rpm
     /packages/umtp-responder/umtp-responder-*.rpm
-    /packages/mesa/mesa-*.fc44.armada.*.rpm
-    /packages/mangohud/mangohud-*.fc44.armada.*.rpm
+    /packages/mesa/mesa-*.fc45.armada.*.rpm
+    /packages/mangohud/mangohud-*.fc45.armada.*.rpm
     /packages/qcom-va-driver/qcom-va-driver-[0-9]*.rpm
     /packages/inputplumber/inputplumber-*.rpm
     /packages/libssc/libssc-[0-9]*.rpm
@@ -105,6 +105,8 @@ STEAM_HOME="${STEAM_BOOTSTRAP_HOME}/.local/share/Steam"
 rm -rf "${STEAM_BOOTSTRAP_HOME}"
 mkdir -p "${STEAM_BOOTSTRAP_HOME}"
 tar --zstd -xf /packages/steam-bootstrap/steam-bootstrap.tar.zst -C "${STEAM_BOOTSTRAP_HOME}"
+# sessions.d/steam reads this name to know when first-run setup is done.
+grep -q CompletedOOBEStage1 "${STEAM_HOME}/steamrtarm64/steamui.so"
 python3 /ctx/armada/build_files/verify-steam-bootstrap.py \
     "${STEAM_HOME}/package/steam_client_linux_arm64_stable_linuxarm64.installed" "${STEAM_HOME}"
 rm -f /etc/steamos-oobe-image

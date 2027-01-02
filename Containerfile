@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
 ARG CHUNKAH_IMAGE=quay.io/coreos/chunkah@sha256:ff8b8b466a942ec6000445d4001fc661e2fc5a952ad9ee29b4de9ab09d1d1708
-ARG BASE_IMAGE=quay.io/fedora/fedora-bootc:44
+ARG BASE_IMAGE=quay.io/fedora/fedora-bootc:45
 
 # Pinned upstream Armada OCI package stages (non-KDE subset; resolved by
 # scripts/resolve-armada-refs.sh from build/armada-src at ARMADA_COMMIT).
@@ -38,7 +38,7 @@ ARG ARMADA_SSC_REF
 ARG DTBLOADER_REF
 ARG UMTP_RESPONDER_REF
 
-# Uru's native Fedora 44 OCI package stages (built by packages.yml).
+# Uru's native Fedora 45 OCI package stages (built by packages.yml).
 ARG MECHANIX_COMP_REF
 ARG MECHANIX_LAUNCHER_REF
 ARG MECHANIX_SESSION_REF
@@ -46,7 +46,6 @@ ARG MXBRIGHTNESSD_REF
 ARG MXCLOCKD_REF
 ARG MXCONFIG_REF
 ARG MXPOWERD_REF
-ARG OO7_REF
 ARG AUDIO_TOPOLOGY_REF
 ARG IWD_REF
 ARG URU_LEDS_REF
@@ -96,7 +95,6 @@ FROM ${MXBRIGHTNESSD_REF} AS mxbrightnessd
 FROM ${MXCLOCKD_REF} AS mxclockd
 FROM ${MXCONFIG_REF} AS mxconfig
 FROM ${MXPOWERD_REF} AS mxpowerd
-FROM ${OO7_REF} AS oo7
 FROM ${AUDIO_TOPOLOGY_REF} AS audio-topology
 FROM ${IWD_REF} AS iwd
 FROM ${URU_LEDS_REF} AS uru-leds
@@ -183,7 +181,6 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=mxclockd,source=/,target=/packages/mxclockd \
     --mount=type=bind,from=mxconfig,source=/,target=/packages/mxconfig \
     --mount=type=bind,from=mxpowerd,source=/,target=/packages/mxpowerd \
-    --mount=type=bind,from=oo7,source=/,target=/packages/oo7 \
     --mount=type=bind,from=audio-topology,source=/,target=/packages/audio-topology \
     --mount=type=bind,from=iwd,source=/,target=/packages/iwd \
     --mount=type=bind,from=uru-leds,source=/,target=/packages/uru-leds \

@@ -49,7 +49,7 @@ if [[ -f "/build/packages/${pkg}/post-build.sh" ]]; then
 fi
 
 export PKG_VERSION="${VERSION}"
-export PKG_RELEASE="1${patched}.git${COMMIT:0:7}.fc44"
+export PKG_RELEASE="1${patched}.git${COMMIT:0:7}.fc45"
 export PKG_ARCH="aarch64"
 
 mkdir -p /rpms

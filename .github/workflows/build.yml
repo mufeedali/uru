@@ -8,8 +8,8 @@ on:
   workflow_dispatch:
 
 env:
-  BASE_IMAGE: "quay.io/fedora/fedora-bootc:44"
-  IMAGE_DESC: "Uru: a distroless Fedora 44 bootc OS for the Retroid Pocket 6 built around Mechanix"
+  BASE_IMAGE: "quay.io/fedora/fedora-bootc:45"
+  IMAGE_DESC: "Uru: a distroless Fedora 45 bootc OS for the Retroid Pocket 6 built around Mechanix"
   IMAGE_NAME: "${{ github.event.repository.name }}"
   IMAGE_REGISTRY: "ghcr.io/${{ github.repository_owner }}"
 

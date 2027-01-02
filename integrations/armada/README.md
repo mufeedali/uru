@@ -10,7 +10,7 @@ plan.
   `system_files/`; blank lines and `#` comments are ignored. Upstream additions
   are ignored until deliberately added here.
 - **`overrides/`** contains full replacements of Armada paths (currently
-  `usr/libexec/armada/session-control`, `usr/libexec/armada/steam-oobe-marker` and
+  `usr/libexec/armada/session-control` and
   `etc/NetworkManager/conf.d/99-valve-wifi-backend.conf`). It is applied after the manifest copy;
   overrides must not also appear in the manifest.
 

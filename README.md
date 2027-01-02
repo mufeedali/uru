@@ -1,6 +1,6 @@
 # Uru (ഉരു)
 
-A distroless Fedora 44 `bootc` OS for the Retroid Pocket 6 built around [Mechanix](https://github.com/mecha-org) as its primary mobile/handheld shell, with ARM64 Steam/gamescope gaming support and small `chunkah` delta updates.
+A distroless Fedora 45 `bootc` OS for the Retroid Pocket 6 built around [Mechanix](https://github.com/mecha-org) as its primary mobile/handheld shell, with ARM64 Steam/gamescope gaming support and small `chunkah` delta updates.
 
 > **LLM usage disclosure:** Much of this repository's build scripts, container definitions, CI workflows, and documentation was written and iterated with coding agents (LLMs), reviewed and validated against upstream sources.
 

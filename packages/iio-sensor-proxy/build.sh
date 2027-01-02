@@ -1,5 +1,5 @@
 #!/bin/bash
-# Fedora's iio-sensor-proxy spec on upstream VERSION with sensor core (libssc) support and patches/.
+# Fedora's iio-sensor-proxy with sensor core (libssc) support and patches/.
 # Output: /work/out/iio-sensor-proxy-*.rpm.
 set -euxo pipefail
 
@@ -7,7 +7,7 @@ stage=/build/packages/iio-sensor-proxy
 # shellcheck source=/dev/null
 source "${stage}/PIN.env"
 
-dnf -y install rpm-build rpmdevtools koji git-core "dnf-command(builddep)"
+dnf -y install rpm-build rpmdevtools koji "dnf-command(builddep)"
 dnf -y install /libssc/libssc-[0-9]*.rpm /libssc/libssc-devel-[0-9]*.rpm
 export HOME=/tmp
 rpmdev-setuptree
@@ -17,24 +17,13 @@ printf '%s  %s.src.rpm\n' "${SRPM_SHA256}" "${SRPM}" | sha256sum -c -
 rpm -i "${SRPM}.src.rpm"
 spec="${HOME}/rpmbuild/SPECS/iio-sensor-proxy.spec"
 
-# The upstream tag, packed like the forge archive the spec names.
-src=$(mktemp -d)
-git init -q "${src}"
-for attempt in 1 2 3 4 5; do
-    git -C "${src}" fetch -q --depth 1 "${REPO}" "${COMMIT}" && break
-    [[ "${attempt}" -lt 5 ]] || { echo "ERROR: failed to fetch ${REPO} @ ${COMMIT}" >&2; exit 1; }
-    sleep $((attempt * 3))
-done
-git -C "${src}" archive --format=tar --prefix="iio-sensor-proxy-${VERSION}/" FETCH_HEAD |
-    bzip2 > "${HOME}/rpmbuild/SOURCES/iio-sensor-proxy-${VERSION}.tar.bz2"
-rm -rf "${src}"
-
 grep -qE '^%autosetup' "${spec}" || { echo "ERROR: spec no longer uses %autosetup" >&2; exit 1; }
-grep -qE '^%meson ' "${spec}" || { echo "ERROR: spec has no %meson line" >&2; exit 1; }
+grep -qE '^%meson .*-Dssc-support=disabled' "${spec}" \
+    || { echo "ERROR: spec's %meson no longer sets -Dssc-support=disabled" >&2; exit 1; }
+release=${SRPM##*-}
 sed -i \
-    -e "s/^Version:.*/Version:        ${VERSION}/" \
-    -e "s/^Release:.*/Release:        1.uru%{?dist}/" \
-    -e 's/^%meson /%meson -Dssc-support=enabled /' \
+    -e "s/^Release:.*/Release:        ${release%%.*}.uru%{?dist}/" \
+    -e 's/-Dssc-support=disabled/-Dssc-support=enabled/' \
     -e '0,/^BuildRequires:/s//BuildRequires:  pkgconfig(libssc)\nBuildRequires:/' \
     "${spec}"
 n=9000

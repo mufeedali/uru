@@ -57,7 +57,8 @@ for required in \
     fuse-libs \
     sdl2-compat \
     greetd \
-    oo7 \
+    oo7-daemon \
+    pam_oo7 \
     mechanix-compositor \
     mechanix-launcher \
     mechanix-session \
@@ -257,3 +258,7 @@ PY
 ldconfig -X
 test -s /etc/ld.so.cache
 ldconfig -p >/dev/null
+
+# /etc/tunables.conf (from Armada) turns off 2 MB malloc heap pages; ldconfig only warns when glibc
+# renames or drops a tunable.
+/lib/ld-linux-aarch64.so.1 --list-tunables | grep '^glibc\.malloc\.hugetlb: 0x0 '

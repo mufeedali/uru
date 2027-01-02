@@ -84,18 +84,14 @@ chmod 0644 "${os_release}"
 printf 'Uru release %s (%s)\n' "${base_version_id}" "${uru_version}" >"$(readlink -f /etc/system-release)"
 ln -sfnT ../usr/lib/os-release /etc/os-release
 
-# Backport Fedora 45's pam_oo7.so hooks into Fedora 44's greetd & passwd PAM
-# stacks so password login through mechanix-greeter unlocks oo7 automatically
-# and password changes stay in sync (never on the lockscreen PAM stack).
-if ! grep -q 'pam_oo7\.so' /etc/pam.d/greetd; then
-    sed -i \
-        -e '/pam_gnome_keyring\.so$/a -auth       optional    pam_oo7.so' \
-        -e '/pam_gnome_keyring\.so auto_start$/a -session    optional    pam_oo7.so auto_start' \
-        /etc/pam.d/greetd
-fi
-grep -qE '^-?auth[[:space:]]+optional[[:space:]]+pam_oo7\.so$' /etc/pam.d/greetd
-grep -qE '^-?session[[:space:]]+optional[[:space:]]+pam_oo7\.so[[:space:]]+auto_start$' /etc/pam.d/greetd
+# Password login through mechanix-greeter unlocks oo7: Fedora's greetd PAM stack has the hooks.
+greetd_pam=/etc/pam.d/greetd
+[[ -f "${greetd_pam}" ]] || greetd_pam=/usr/lib/pam.d/greetd
+grep -qE '^-?auth[[:space:]]+optional[[:space:]]+pam_oo7\.so$' "${greetd_pam}"
+grep -qE '^-?session[[:space:]]+optional[[:space:]]+pam_oo7\.so[[:space:]]+auto_start$' "${greetd_pam}"
 
+# passwd keeps the oo7 keyring password in sync; Fedora's passwd stack has only gnome-keyring's
+# hook (never on the lockscreen PAM stack).
 if [[ -f /etc/pam.d/passwd ]] && ! grep -q 'pam_oo7\.so' /etc/pam.d/passwd; then
     sed -i \
         -e '/pam_gnome_keyring\.so/a -password   optional    pam_oo7.so' \

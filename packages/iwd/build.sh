@@ -26,7 +26,7 @@ for p in "${patches[@]}"; do
 done
 
 dnf -y builddep "${spec}"
-rpmbuild -bb --define "dist .fc44.uru" "${spec}"
+rpmbuild -bb --define "dist .fc45.uru" "${spec}"
 
 mkdir -p /work/out
 cp "${HOME}"/rpmbuild/RPMS/*/iwd-[0-9]*.rpm /work/out/

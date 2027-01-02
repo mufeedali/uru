@@ -17,7 +17,6 @@ check:
     for f in \
         system_files/usr/libexec/os-session-select \
         integrations/armada/overrides/usr/libexec/armada/session-control \
-        integrations/armada/overrides/usr/libexec/armada/steam-oobe-marker \
         system_files/usr/libexec/uru/uru-mechanix-display \
         system_files/usr/libexec/uru/uru-session-stop \
         system_files/usr/libexec/uru/uru-gamepad-target \

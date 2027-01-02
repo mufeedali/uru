@@ -59,7 +59,7 @@ done
 rm -rf stage && mkdir stage && cp -a "${bundle}" stage/bundle
 
 version=$(sed -n 's/^version:[[:space:]]*\([^+[:space:]]*\).*/\1/p' pubspec.yaml)
-PKG_VERSION="${version}" PKG_RELEASE="1.uru.git${COMMIT:0:7}.fc44" PKG_ARCH=aarch64 \
+PKG_VERSION="${version}" PKG_RELEASE="1.uru.git${COMMIT:0:7}.fc45" PKG_ARCH=aarch64 \
     nfpm pkg --config packaging/nfpm/nfpm.yaml --packager rpm --target /work/out
 ls -lh /work/out
 

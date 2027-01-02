@@ -1,6 +1,6 @@
 # Uru Ownership Inventory
 
-Status: 2026-12-24 against Armada `ace4239ce689e4dc24eea1dca7f45684eb9e9702` (`ARMADA_COMMIT` in `armada.env`). Update when `integrations/armada/files.manifest` changes.
+Status: 2027-01-02 against Armada `cada9639e6c47987ee5117297aaf1f7116e71a08` (Fedora 45) (`ARMADA_COMMIT` in `armada.env`). Update when `integrations/armada/files.manifest` changes.
 
 ## Rules
 
@@ -26,7 +26,7 @@ All 28 stages resolved by `scripts/resolve-armada-refs.sh` are `ARMADA-TEMP`; `k
 | `inputplumber` | Controller daemon | Uru stage (`packages/inputplumber`): Armada's recipe + motion sources paused while unused |
 | `libssc` | Sensor core client library | Uru stage (`packages/libssc`): Armada's recipe + NO_WAKEUP delivery |
 | `hexagonrpc`, `fastrpc` | Sensor/cDSP stack | `UPSTREAM-BUILD`; RP6 data `OWN` |
-| (Fedora) `iio-sensor-proxy` | Sensor D-Bus service | Uru stage (`packages/iio-sensor-proxy`): Fedora's spec at 3.9 with SSC support, so the accelerometer reaches rotation |
+| (Fedora) `iio-sensor-proxy` | Sensor D-Bus service | Uru stage (`packages/iio-sensor-proxy`): Fedora 45's 3.9 rebuilt with SSC support, so the accelerometer reaches rotation |
 | `steamos-manager` | SteamOS session/power D-Bus | Uru stage `packages/steamos-manager`: Armada's recipe at the pin, its wpa_supplicant pin replaced by never switching the Wi-Fi backend |
 | `networkmanager`, `wpa_supplicant`, `wireplumber` | Suspend/audio patches; wpa_supplicant unused since Uru's Wi-Fi backend is iwd (Uru stage `packages/iwd`) | `UPSTREAM-BUILD`/Fedora + minimal patches; `wpa_supplicant` → `DROP` |
 | `scx-scheds` | Scheduler binaries | `UPSTREAM-BUILD` or `DROP` |
@@ -51,7 +51,7 @@ Source-tree dependencies: `system_files/` via the manifest (`ARMADA-TEMP`); Deck
 
 ## Armada system files
 
-Exact set: `integrations/armada/files.manifest` (540 files/symlinks of 585 at pin). Excluded: KDE/Plasma/SDDM stack, audited-removed udev/backlight/devcoredump/modules, and paths supplied by Uru (`etc/containers/policy.json`, `etc/xdg/mimeapps.list`, `os-session-select`, `session-control` override).
+Exact set: `integrations/armada/files.manifest` (486 files/symlinks of 587 at pin). Excluded: KDE/Plasma/SDDM stack, audited-removed udev/backlight/devcoredump/modules, and paths supplied by Uru (`etc/containers/policy.json`, `etc/xdg/mimeapps.list`, `os-session-select`, `session-control` override).
 
 - **Firmware/device data** (`usr/lib/firmware/**`, `usr/lib/armada/devices/**`, `supported-dtbs`): `ARMADA-TEMP`; move RP6 subset to `OWN`, prune others.
 - **Audio** (`usr/share/alsa/**`, `pipewire`, `wireplumber`): `ARMADA-TEMP`; keep RP6/shared SM8550 configs as `OWN`.
