@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Mufeed Ali <me@mufeed.dev>
 Date: Sat, 2 Jan 2027 15:00:13 +0530
-Subject: [PATCH 17/17] feat(updates): cancel an update until it stages
+Subject: [PATCH 17/18] feat(updates): cancel an update until it stages
 
 The update service gained Cancel and CanCancel. Offer a Cancel row while the update can still be stopped, and mark the actions disabled while busy: without enabled: false, MechanixListTile drew them at full strength.
 ---

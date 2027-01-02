@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Mufeed Ali <me@mufeed.dev>
 Date: Fri, 1 Jan 2027 18:33:12 +0530
-Subject: [PATCH 15/17] perf(elinux): wake the main loop for vsync and input
+Subject: [PATCH 15/18] perf(elinux): wake the main loop for vsync and input
 
 The runner slept for up to a frame between dispatches, so vsync requests,
 input and platform tasks waited for it: scrolling ran at 60 fps on a

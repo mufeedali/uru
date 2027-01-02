@@ -1,0 +1,2313 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mufeed Ali <me@mufeed.dev>
+Date: Sat, 2 Jan 2027 15:52:59 +0530
+Subject: [PATCH 18/18] feat(vpn): import and switch WireGuard VPNs
+
+A VPN page lists NetworkManager's WireGuard profiles with a switch each, imports wg-quick files (such as VPN providers hand out) through the portal file chooser, and removes profiles. Imports match nmcli's, but stay off until switched on, and only one runs at a time.
+---
+ lib/app_blocs.dart                            |   6 +
+ lib/app_repositories.dart                     |   5 +
+ lib/core/constants/app_routes.dart            |   1 +
+ .../screens/settings_menu_screen.dart         |  13 +
+ lib/features/vpn/blocs/vpn_bloc.dart          | 168 ++++++
+ lib/features/vpn/data/file_chooser.dart       |  61 +++
+ lib/features/vpn/data/vpn.dart                |  40 ++
+ lib/features/vpn/data/vpn_repository.dart     | 189 +++++++
+ lib/features/vpn/data/vpn_service.dart        | 212 ++++++++
+ lib/features/vpn/data/wireguard_config.dart   | 332 ++++++++++++
+ lib/features/vpn/presentation/vpn_screen.dart | 212 ++++++++
+ lib/l10n/app_en.arb                           |  30 ++
+ lib/l10n/app_localizations.dart               |  90 ++++
+ lib/l10n/app_localizations_en.dart            |  53 ++
+ lib/main.dart                                 |   2 +
+ test/features/vpn/vpn_test.dart               | 488 ++++++++++++++++++
+ test/features/vpn/wireguard_config_test.dart  | 211 ++++++++
+ 17 files changed, 2113 insertions(+)
+ create mode 100644 lib/features/vpn/blocs/vpn_bloc.dart
+ create mode 100644 lib/features/vpn/data/file_chooser.dart
+ create mode 100644 lib/features/vpn/data/vpn.dart
+ create mode 100644 lib/features/vpn/data/vpn_repository.dart
+ create mode 100644 lib/features/vpn/data/vpn_service.dart
+ create mode 100644 lib/features/vpn/data/wireguard_config.dart
+ create mode 100644 lib/features/vpn/presentation/vpn_screen.dart
+ create mode 100644 test/features/vpn/vpn_test.dart
+ create mode 100644 test/features/vpn/wireguard_config_test.dart
+
+diff --git a/lib/app_blocs.dart b/lib/app_blocs.dart
+index 0bcd620..c9afd11 100644
+--- a/lib/app_blocs.dart
++++ b/lib/app_blocs.dart
+@@ -31,6 +31,8 @@ import 'package:mechanix_settings/features/sleep/blocs/sleep_bloc.dart';
+ import 'package:mechanix_settings/features/sleep/data/sleep_repository.dart';
+ import 'package:mechanix_settings/features/updates/blocs/updates_bloc.dart';
+ import 'package:mechanix_settings/features/updates/data/updates_repository.dart';
++import 'package:mechanix_settings/features/vpn/blocs/vpn_bloc.dart';
++import 'package:mechanix_settings/features/vpn/data/vpn_repository.dart';
+ import 'package:mechanix_settings/features/performance/blocs/performance_bloc.dart';
+ import 'package:mechanix_settings/features/performance/blocs/performance_event.dart';
+ import 'package:mechanix_settings/features/performance/data/repositories/performance_repository.dart';
+@@ -134,6 +136,10 @@ class AppBlocs extends StatelessWidget {
+               UpdatesBloc(context.read<UpdatesRepository>())
+                 ..add(const UpdatesStarted()),
+         ),
++        BlocProvider<VpnBloc>(
++          create: (context) =>
++              VpnBloc(context.read<VpnRepository>())..add(const VpnStarted()),
++        ),
+         BlocProvider<LockScreenBloc>(
+           create: (context) =>
+               LockScreenBloc(context.read<LockScreenRepository>())
+diff --git a/lib/app_repositories.dart b/lib/app_repositories.dart
+index e2dccf8..86796f4 100644
+--- a/lib/app_repositories.dart
++++ b/lib/app_repositories.dart
+@@ -20,6 +20,7 @@ import 'package:mechanix_settings/features/controller/data/repositories/controll
+ import 'package:mechanix_settings/features/developer/data/repositories/developer_repository.dart';
+ import 'package:mechanix_settings/features/sleep/data/sleep_repository.dart';
+ import 'package:mechanix_settings/features/updates/data/updates_repository.dart';
++import 'package:mechanix_settings/features/vpn/data/vpn_repository.dart';
+ import 'package:mechanix_settings/features/performance/data/repositories/performance_repository.dart';
+ import 'package:mechanix_settings/features/performance/data/repositories/performance_repository_impl.dart';
+ import 'package:mechanix_settings/features/language/data/repositories/language_repository_impl.dart';
+@@ -83,6 +84,10 @@ class AppRepositories extends StatelessWidget {
+         RepositoryProvider<UpdatesRepository>(
+           create: (_) => UpdatesRepositoryImpl(),
+         ),
++        RepositoryProvider<VpnRepository>(
++          create: (_) => VpnRepositoryImpl(),
++          dispose: (r) => r.close(),
++        ),
+       ],
+       child: child,
+     );
+diff --git a/lib/core/constants/app_routes.dart b/lib/core/constants/app_routes.dart
+index aabf8bb..24d4bdb 100644
+--- a/lib/core/constants/app_routes.dart
++++ b/lib/core/constants/app_routes.dart
+@@ -12,5 +12,6 @@ class AppRoutes {
+   static const developer = '/developer';
+   static const sleep = '/sleep';
+   static const updates = '/updates';
++  static const vpn = '/vpn';
+ }
+ 
+diff --git a/lib/features/settings_menu/presentation/screens/settings_menu_screen.dart b/lib/features/settings_menu/presentation/screens/settings_menu_screen.dart
+index 8c52e7d..13eb5d6 100644
+--- a/lib/features/settings_menu/presentation/screens/settings_menu_screen.dart
++++ b/lib/features/settings_menu/presentation/screens/settings_menu_screen.dart
+@@ -98,6 +98,19 @@ class SettingsMenuScreenState extends State<SettingsMenuScreen> {
+                       );
+                     },
+                   ),
++
++                  SectionItem(
++                    title: AppLocalizations.of(context)!.vpn,
++                    titleStyle: Theme.of(context).textTheme.bodyLarge,
++                    leading: const Icon(
++                      Icons.vpn_lock_outlined,
++                      size: 24,
++                      color: AppColors.onSurfaceVariant,
++                    ),
++                    onTap: () {
++                      Navigator.of(context).pushNamed(AppRoutes.vpn);
++                    },
++                  ),
+                 ],
+               ),
+ 
+diff --git a/lib/features/vpn/blocs/vpn_bloc.dart b/lib/features/vpn/blocs/vpn_bloc.dart
+new file mode 100644
+index 0000000..0ca195c
+--- /dev/null
++++ b/lib/features/vpn/blocs/vpn_bloc.dart
+@@ -0,0 +1,168 @@
++import 'package:equatable/equatable.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
++import 'package:mechanix_settings/core/utils/app_logger.dart';
++import 'package:mechanix_settings/features/vpn/data/vpn.dart';
++import 'package:mechanix_settings/features/vpn/data/vpn_repository.dart';
++import 'package:mechanix_settings/features/vpn/data/vpn_service.dart';
++
++sealed class VpnEvent extends Equatable {
++  const VpnEvent();
++
++  @override
++  List<Object?> get props => [];
++}
++
++class VpnStarted extends VpnEvent {
++  const VpnStarted();
++}
++
++class VpnToggled extends VpnEvent {
++  final VpnProfile profile;
++  final bool on;
++  const VpnToggled(this.profile, this.on);
++
++  @override
++  List<Object?> get props => [profile, on];
++}
++
++class VpnImportRequested extends VpnEvent {
++  /// The file chooser's title and button.
++  final String title;
++  final String acceptLabel;
++  const VpnImportRequested({required this.title, required this.acceptLabel});
++
++  @override
++  List<Object?> get props => [title, acceptLabel];
++}
++
++class VpnRemoveRequested extends VpnEvent {
++  final VpnProfile profile;
++  const VpnRemoveRequested(this.profile);
++
++  @override
++  List<Object?> get props => [profile];
++}
++
++class VpnBlocState extends Equatable {
++  final bool loaded;
++
++  /// Null without NetworkManager.
++  final List<VpnProfile>? profiles;
++
++  /// Counts notices, so each one shows once.
++  final int notice;
++  final VpnError? error;
++  final String errorMessage;
++  final int? errorLine;
++
++  /// The profile just imported.
++  final String imported;
++
++  const VpnBlocState({
++    this.loaded = false,
++    this.profiles,
++    this.notice = 0,
++    this.error,
++    this.errorMessage = '',
++    this.errorLine,
++    this.imported = '',
++  });
++
++  VpnBlocState withProfiles(List<VpnProfile>? profiles) => VpnBlocState(
++    loaded: true,
++    profiles: profiles ?? this.profiles,
++    notice: notice,
++    error: error,
++    errorMessage: errorMessage,
++    errorLine: errorLine,
++    imported: imported,
++  );
++
++  VpnBlocState withError(VpnException e) => VpnBlocState(
++    loaded: loaded,
++    profiles: profiles,
++    notice: notice + 1,
++    error: e.error,
++    errorMessage: e.message,
++    errorLine: e.line,
++  );
++
++  VpnBlocState withImported(String name) => VpnBlocState(
++    loaded: loaded,
++    profiles: profiles,
++    notice: notice + 1,
++    imported: name,
++  );
++
++  @override
++  List<Object?> get props => [
++    loaded,
++    profiles,
++    notice,
++    error,
++    errorMessage,
++    errorLine,
++    imported,
++  ];
++}
++
++class VpnBloc extends Bloc<VpnEvent, VpnBlocState> {
++  final VpnRepository _repository;
++
++  VpnBloc(this._repository) : super(const VpnBlocState()) {
++    on<VpnStarted>(_onStarted);
++    on<VpnToggled>(
++      (e, emit) => _act(emit, () => _repository.setOn(e.profile, e.on)),
++    );
++    on<VpnImportRequested>(_onImport);
++    on<VpnRemoveRequested>(
++      (e, emit) => _act(emit, () => _repository.remove(e.profile)),
++    );
++  }
++
++  Future<void> _onStarted(VpnStarted event, Emitter<VpnBlocState> emit) async {
++    final profiles = await _repository.read();
++    emit(VpnBlocState(loaded: true, profiles: profiles));
++    if (profiles == null) return;
++    await emit.onEach<void>(
++      _repository.changes(),
++      onData: (_) async {
++        // Await before reading state, which may change meanwhile.
++        final profiles = await _repository.read();
++        emit(state.withProfiles(profiles));
++      },
++      onError: (e, stack) =>
++          AppLogger.e("VpnBloc: changes", error: e, stack: stack),
++    );
++  }
++
++  Future<void> _onImport(
++    VpnImportRequested event,
++    Emitter<VpnBlocState> emit,
++  ) async {
++    try {
++      final file = await _repository.pickFile(
++        title: event.title,
++        acceptLabel: event.acceptLabel,
++      );
++      if (file == null) return;
++      final name = await _repository.import(file);
++      emit(state.withImported(name));
++    } on VpnException catch (e) {
++      emit(state.withError(e));
++    }
++    emit(state.withProfiles(await _repository.read()));
++  }
++
++  Future<void> _act(
++    Emitter<VpnBlocState> emit,
++    Future<void> Function() action,
++  ) async {
++    try {
++      await action();
++    } on VpnException catch (e) {
++      emit(state.withError(e));
++    }
++    emit(state.withProfiles(await _repository.read()));
++  }
++}
+diff --git a/lib/features/vpn/data/file_chooser.dart b/lib/features/vpn/data/file_chooser.dart
+new file mode 100644
+index 0000000..5884fb3
+--- /dev/null
++++ b/lib/features/vpn/data/file_chooser.dart
+@@ -0,0 +1,61 @@
++import 'dart:math';
++
++import 'package:dbus/dbus.dart';
++
++/// The desktop portal's file chooser, on the session bus.
++class FileChooser {
++  static const String busName = 'org.freedesktop.portal.Desktop';
++  static const String objectPath = '/org/freedesktop/portal/desktop';
++  static const String interface = 'org.freedesktop.portal.FileChooser';
++
++  final DBusClient _bus;
++  FileChooser(this._bus);
++
++  /// Asks for one file matching [patterns]; null if the user cancels.
++  Future<Uri?> openFile({
++    required String title,
++    required String acceptLabel,
++    required String filterName,
++    required List<String> patterns,
++  }) async {
++    await _bus.ping();
++    final token = 'mechanix_settings_${Random().nextInt(1 << 31)}';
++    final sender = _bus.uniqueName.substring(1).replaceAll('.', '_');
++    final handle = DBusObjectPath('$objectPath/request/$sender/$token');
++    // Listen before asking, so a quick answer isn't missed.
++    final response = DBusSignalStream(
++      _bus,
++      sender: busName,
++      interface: 'org.freedesktop.portal.Request',
++      name: 'Response',
++      path: handle,
++    ).first;
++    await DBusRemoteObject(
++      _bus,
++      name: busName,
++      path: DBusObjectPath(objectPath),
++    ).callMethod(interface, 'OpenFile', [
++      const DBusString(''),
++      DBusString(title),
++      DBusDict.stringVariant({
++        'handle_token': DBusString(token),
++        'modal': const DBusBoolean(true),
++        'accept_label': DBusString(acceptLabel),
++        'filters': DBusArray(DBusSignature('(sa(us))'), [
++          DBusStruct([
++            DBusString(filterName),
++            DBusArray(DBusSignature('(us)'), [
++              for (final p in patterns)
++                DBusStruct([const DBusUint32(0), DBusString(p)]),
++            ]),
++          ]),
++        ]),
++      }),
++    ], replySignature: DBusSignature('o'));
++    final signal = await response;
++    if (signal.values[0].asUint32() != 0) return null;
++    final uris = signal.values[1].asStringVariantDict()['uris'];
++    final first = uris?.asStringArray().firstOrNull;
++    return first == null ? null : Uri.parse(first);
++  }
++}
+diff --git a/lib/features/vpn/data/vpn.dart b/lib/features/vpn/data/vpn.dart
+new file mode 100644
+index 0000000..856ef2b
+--- /dev/null
++++ b/lib/features/vpn/data/vpn.dart
+@@ -0,0 +1,40 @@
++import 'package:equatable/equatable.dart';
++
++enum VpnState { off, connecting, connected, disconnecting }
++
++/// A saved WireGuard profile.
++class VpnProfile extends Equatable {
++  /// NetworkManager's object path for the profile.
++  final String path;
++  final String name;
++  final String interfaceName;
++
++  /// Seconds since the epoch it last connected; 0 for never.
++  final int lastUsed;
++  final VpnState state;
++
++  /// The running connection's object path, while there is one.
++  final String? activePath;
++
++  const VpnProfile({
++    required this.path,
++    required this.name,
++    this.interfaceName = '',
++    this.lastUsed = 0,
++    this.state = VpnState.off,
++    this.activePath,
++  });
++
++  /// Counts as on from the moment it starts connecting.
++  bool get on => state == VpnState.connecting || state == VpnState.connected;
++
++  @override
++  List<Object?> get props => [
++    path,
++    name,
++    interfaceName,
++    lastUsed,
++    state,
++    activePath,
++  ];
++}
+diff --git a/lib/features/vpn/data/vpn_repository.dart b/lib/features/vpn/data/vpn_repository.dart
+new file mode 100644
+index 0000000..1e8bf85
+--- /dev/null
++++ b/lib/features/vpn/data/vpn_repository.dart
+@@ -0,0 +1,189 @@
++import 'dart:convert';
++import 'dart:io';
++import 'dart:math';
++
++import 'package:dbus/dbus.dart';
++import 'package:mechanix_settings/features/vpn/data/file_chooser.dart';
++import 'package:mechanix_settings/features/vpn/data/vpn.dart';
++import 'package:mechanix_settings/features/vpn/data/vpn_service.dart';
++import 'package:mechanix_settings/features/vpn/data/wireguard_config.dart';
++
++abstract class VpnRepository {
++  /// Null without NetworkManager.
++  Future<List<VpnProfile>?> read();
++  Stream<void> changes();
++  Future<void> setOn(VpnProfile profile, bool on);
++
++  /// Null if the user picked nothing.
++  Future<Uri?> pickFile({required String title, required String acceptLabel});
++
++  /// Saves the WireGuard file at [file] as a profile; returns its name.
++  Future<String> import(Uri file);
++  Future<void> remove(VpnProfile profile);
++  Future<void> close();
++}
++
++class VpnRepositoryImpl implements VpnRepository {
++  // Real configurations are a few hundred bytes.
++  static const _maxFileSize = 64 * 1024;
++
++  final DBusClient _system;
++  final DBusClient _session;
++  final VpnService _service;
++  final FileChooser _chooser;
++
++  /// Names of network interfaces already on the system.
++  final Future<Set<String>> Function() _interfaces;
++
++  VpnRepositoryImpl({
++    DBusClient? system,
++    DBusClient? session,
++    Future<Set<String>> Function()? interfaces,
++  }) : this._(
++         system ?? DBusClient.system(),
++         session ?? DBusClient.session(),
++         interfaces,
++       );
++
++  VpnRepositoryImpl._(
++    this._system,
++    this._session,
++    Future<Set<String>> Function()? interfaces,
++  ) : _service = VpnService(_system),
++      _chooser = FileChooser(_session),
++      _interfaces = interfaces ?? _systemInterfaces;
++
++  static Future<Set<String>> _systemInterfaces() async => {
++    for (final i in await NetworkInterface.list(includeLoopback: true)) i.name,
++  };
++
++  @override
++  Future<List<VpnProfile>?> read() async {
++    final profiles = await _service.read();
++    profiles?.sort(
++      (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
++    );
++    return profiles;
++  }
++
++  @override
++  Stream<void> changes() => _service.changes();
++
++  @override
++  Future<void> setOn(VpnProfile profile, bool on) async {
++    if (!on) {
++      if (profile.activePath != null) {
++        await _service.deactivate(profile.activePath!);
++      }
++      return;
++    }
++    // Two full tunnels would fight over the default route.
++    for (final other in await _service.read() ?? const <VpnProfile>[]) {
++      if (other.path != profile.path && other.activePath != null) {
++        await _service.deactivate(other.activePath!);
++      }
++    }
++    await _service.activate(profile.path);
++  }
++
++  @override
++  Future<Uri?> pickFile({
++    required String title,
++    required String acceptLabel,
++  }) async {
++    try {
++      return await _chooser.openFile(
++        title: title,
++        acceptLabel: acceptLabel,
++        filterName: 'WireGuard',
++        patterns: const ['*.conf'],
++      );
++    } on DBusMethodResponseException catch (e) {
++      throw VpnException(VpnError.failed, e.errorName);
++    }
++  }
++
++  @override
++  Future<String> import(Uri file) async {
++    final WireGuardConfig config;
++    try {
++      final f = File.fromUri(file);
++      if (await f.length() > _maxFileSize) {
++        throw const WireGuardFormatException('too large');
++      }
++      config = WireGuardConfig.parse(utf8.decode(await f.readAsBytes()));
++    } on WireGuardFormatException catch (e) {
++      throw VpnException(VpnError.invalidFile, e.message, e.line);
++    } on FormatException catch (e) {
++      throw VpnException(VpnError.invalidFile, e.message);
++    } on FileSystemException catch (e) {
++      throw VpnException(VpnError.failed, e.message);
++    }
++
++    final existing = await _service.read() ?? const <VpnProfile>[];
++    final name = uniqueName(profileName(file), {
++      for (final p in existing) p.name,
++    });
++    final interfaceName = freeInterfaceName({
++      for (final p in existing) p.interfaceName,
++      ...await _interfaces(),
++    });
++    await _service.add(
++      config.toNetworkManager(
++        name: name,
++        interfaceName: interfaceName,
++        uuid: _uuid(),
++      ),
++    );
++    return name;
++  }
++
++  @override
++  Future<void> remove(VpnProfile profile) async {
++    if (profile.activePath != null) {
++      await _service.deactivate(profile.activePath!);
++    }
++    await _service.delete(profile.path);
++  }
++
++  @override
++  Future<void> close() async {
++    await _system.close();
++    await _session.close();
++  }
++
++  /// The file's name without `.conf`, as providers name their servers.
++  static String profileName(Uri file) {
++    final base = file.pathSegments.lastOrNull ?? '';
++    final stem = base.toLowerCase().endsWith('.conf')
++        ? base.substring(0, base.length - 5)
++        : base;
++    return stem.trim().isEmpty ? 'WireGuard' : stem.trim();
++  }
++
++  static String uniqueName(String name, Set<String> taken) {
++    if (!taken.contains(name)) return name;
++    for (var i = 2; ; i++) {
++      final candidate = '$name ($i)';
++      if (!taken.contains(candidate)) return candidate;
++    }
++  }
++
++  /// Interface names are capped at 15 characters, shorter than most
++  /// providers' file names, so tunnels get wg0, wg1, ...
++  static String freeInterfaceName(Set<String> taken) {
++    for (var i = 0; ; i++) {
++      if (!taken.contains('wg$i')) return 'wg$i';
++    }
++  }
++
++  static String _uuid() {
++    final r = Random.secure();
++    final b = List<int>.generate(16, (_) => r.nextInt(256));
++    b[6] = (b[6] & 0x0f) | 0x40;
++    b[8] = (b[8] & 0x3f) | 0x80;
++    final h = b.map((x) => x.toRadixString(16).padLeft(2, '0')).join();
++    return '${h.substring(0, 8)}-${h.substring(8, 12)}-${h.substring(12, 16)}-'
++        '${h.substring(16, 20)}-${h.substring(20)}';
++  }
++}
+diff --git a/lib/features/vpn/data/vpn_service.dart b/lib/features/vpn/data/vpn_service.dart
+new file mode 100644
+index 0000000..495ebc8
+--- /dev/null
++++ b/lib/features/vpn/data/vpn_service.dart
+@@ -0,0 +1,212 @@
++import 'dart:async';
++
++import 'package:dbus/dbus.dart';
++import 'package:mechanix_settings/features/vpn/data/vpn.dart';
++
++/// Why a VPN action didn't happen.
++enum VpnError { notAuthorized, invalidFile, failed }
++
++class VpnException implements Exception {
++  final VpnError error;
++  final String message;
++
++  /// The faulty line of an imported file, if known.
++  final int? line;
++  const VpnException(this.error, [this.message = '', this.line]);
++
++  @override
++  String toString() => 'VpnException($error, $message)';
++}
++
++/// WireGuard profiles in NetworkManager, on the system bus.
++class VpnService {
++  static const String busName = 'org.freedesktop.NetworkManager';
++  static const String managerPath = '/org/freedesktop/NetworkManager';
++  static const String settingsPath = '/org/freedesktop/NetworkManager/Settings';
++  static const String managerInterface = 'org.freedesktop.NetworkManager';
++  static const String settingsInterface =
++      'org.freedesktop.NetworkManager.Settings';
++  static const String connectionInterface =
++      'org.freedesktop.NetworkManager.Settings.Connection';
++  static const String activeInterface =
++      'org.freedesktop.NetworkManager.Connection.Active';
++
++  final DBusClient _bus;
++  VpnService(this._bus);
++
++  DBusRemoteObject _object(String path) =>
++      DBusRemoteObject(_bus, name: busName, path: DBusObjectPath(path));
++
++  /// Every WireGuard profile, with its state; null without NetworkManager.
++  Future<List<VpnProfile>?> read() async {
++    final List<DBusObjectPath> paths;
++    try {
++      final reply = await _object(settingsPath).callMethod(
++        settingsInterface,
++        'ListConnections',
++        const [],
++        replySignature: DBusSignature('ao'),
++      );
++      paths = reply.returnValues.first.asObjectPathArray().toList();
++    } on DBusServiceUnknownException {
++      return null;
++    }
++
++    // Active connections by the profile they run.
++    final active = <String, (String, VpnState)>{};
++    final actives = (await _object(
++      managerPath,
++    ).getProperty(managerInterface, 'ActiveConnections')).asObjectPathArray();
++    for (final a in actives) {
++      try {
++        final p = await _object(a.value).getAllProperties(activeInterface);
++        if (p['Type']?.asString() != 'wireguard') continue;
++        final profile = p['Connection']?.asObjectPath().value;
++        final state = switch (p['State']?.asUint32()) {
++          1 => VpnState.connecting,
++          2 => VpnState.connected,
++          3 => VpnState.disconnecting,
++          _ => VpnState.off,
++        };
++        if (profile != null) active[profile] = (a.value, state);
++      } on DBusMethodResponseException {
++        // Gone between listing and asking.
++      }
++    }
++
++    final profiles = <VpnProfile>[];
++    for (final path in paths) {
++      final Map<String, Map<String, DBusValue>> settings;
++      try {
++        settings = await _settings(path.value);
++      } on DBusMethodResponseException {
++        continue;
++      }
++      final c = settings['connection'] ?? const {};
++      if (c['type']?.asString() != 'wireguard') continue;
++      final (activePath, state) = active[path.value] ?? (null, VpnState.off);
++      profiles.add(
++        VpnProfile(
++          path: path.value,
++          name: c['id']?.asString() ?? '',
++          interfaceName: c['interface-name']?.asString() ?? '',
++          lastUsed: c['timestamp']?.asUint64() ?? 0,
++          state: state,
++          activePath: activePath,
++        ),
++      );
++    }
++    return profiles;
++  }
++
++  Future<Map<String, Map<String, DBusValue>>> _settings(String path) async {
++    final reply = await _object(path).callMethod(
++      connectionInterface,
++      'GetSettings',
++      const [],
++      replySignature: DBusSignature('a{sa{sv}}'),
++    );
++    return {
++      for (final e in reply.returnValues.first.asDict().entries)
++        e.key.asString(): e.value.asStringVariantDict(),
++    };
++  }
++
++  /// Saves a profile; returns its object path.
++  Future<String> add(Map<String, Map<String, DBusValue>> settings) async {
++    final reply = await _call(
++      settingsPath,
++      settingsInterface,
++      'AddConnection',
++      [
++        DBusDict(DBusSignature('s'), DBusSignature('a{sv}'), {
++          for (final e in settings.entries)
++            DBusString(e.key): DBusDict.stringVariant(e.value),
++        }),
++      ],
++      DBusSignature('o'),
++    );
++    return reply.first.asObjectPath().value;
++  }
++
++  Future<void> activate(String profilePath) => _call(
++    managerPath,
++    managerInterface,
++    'ActivateConnection',
++    [DBusObjectPath(profilePath), DBusObjectPath('/'), DBusObjectPath('/')],
++    DBusSignature('o'),
++  );
++
++  Future<void> deactivate(String activePath) => _call(
++    managerPath,
++    managerInterface,
++    'DeactivateConnection',
++    [DBusObjectPath(activePath)],
++  );
++
++  Future<void> delete(String profilePath) =>
++      _call(profilePath, connectionInterface, 'Delete', const []);
++
++  Future<List<DBusValue>> _call(
++    String path,
++    String interface,
++    String method,
++    List<DBusValue> args, [
++    DBusSignature? reply,
++  ]) async {
++    try {
++      final r = await _object(path).callMethod(
++        interface,
++        method,
++        args,
++        replySignature: reply ?? DBusSignature.empty,
++        allowInteractiveAuthorization: true,
++      );
++      return r.returnValues;
++    } on DBusAccessDeniedException {
++      throw const VpnException(VpnError.notAuthorized);
++    } on DBusMethodResponseException catch (e) {
++      if (e.errorName == 'org.freedesktop.NetworkManager.PermissionDenied') {
++        throw const VpnException(VpnError.notAuthorized);
++      }
++      final message = e.response.values.isNotEmpty
++          ? e.response.values.first.asString()
++          : e.errorName;
++      throw VpnException(VpnError.failed, message);
++    }
++  }
++
++  /// Fires when a profile is added, changed or removed, or a connection
++  /// comes up, changes state or goes down.
++  Stream<void> changes() {
++    DBusSignalStream signals(String interface, String name, [String? path]) =>
++        DBusSignalStream(
++          _bus,
++          sender: busName,
++          interface: interface,
++          name: name,
++          path: path == null ? null : DBusObjectPath(path),
++        );
++    final controller = StreamController<void>();
++    final subscriptions = [
++      for (final s in [
++        signals(
++          'org.freedesktop.DBus.Properties',
++          'PropertiesChanged',
++          managerPath,
++        ).where((s) => s.values.first.asString() == managerInterface),
++        signals(settingsInterface, 'NewConnection', settingsPath),
++        signals(settingsInterface, 'ConnectionRemoved', settingsPath),
++        signals(connectionInterface, 'Updated'),
++        signals(activeInterface, 'StateChanged'),
++      ])
++        s.listen((_) => controller.add(null)),
++    ];
++    controller.onCancel = () async {
++      for (final s in subscriptions) {
++        await s.cancel();
++      }
++    };
++    return controller.stream;
++  }
++}
+diff --git a/lib/features/vpn/data/wireguard_config.dart b/lib/features/vpn/data/wireguard_config.dart
+new file mode 100644
+index 0000000..5c37969
+--- /dev/null
++++ b/lib/features/vpn/data/wireguard_config.dart
+@@ -0,0 +1,332 @@
++import 'dart:convert';
++import 'dart:io';
++import 'dart:typed_data';
++
++import 'package:dbus/dbus.dart';
++
++/// Why a WireGuard file could not be read.
++class WireGuardFormatException implements Exception {
++  /// The 1-based line at fault; null when the file as a whole is wrong.
++  final int? line;
++  final String message;
++
++  const WireGuardFormatException(this.message, [this.line]);
++
++  @override
++  String toString() => line == null ? message : 'line $line: $message';
++}
++
++class WireGuardPeer {
++  final String publicKey;
++  final String presharedKey;
++  final String endpoint;
++
++  /// CIDR blocks routed to this peer, each with its prefix.
++  final List<String> allowedIps;
++  final int? persistentKeepalive;
++
++  const WireGuardPeer({
++    required this.publicKey,
++    this.presharedKey = '',
++    this.endpoint = '',
++    this.allowedIps = const [],
++    this.persistentKeepalive,
++  });
++}
++
++/// A wg-quick configuration file, as VPN providers hand them out.
++class WireGuardConfig {
++  final String privateKey;
++  final int? listenPort;
++  final int? mtu;
++  final int? fwmark;
++  final List<(InternetAddress, int)> addresses;
++  final List<InternetAddress> dns;
++
++  /// DNS entries that are not addresses, which wg-quick takes as search domains.
++  final List<String> dnsSearch;
++  final List<WireGuardPeer> peers;
++
++  const WireGuardConfig({
++    required this.privateKey,
++    this.listenPort,
++    this.mtu,
++    this.fwmark,
++    this.addresses = const [],
++    this.dns = const [],
++    this.dnsSearch = const [],
++    this.peers = const [],
++  });
++
++  // wg-quick's own keys: scripts and routing that NetworkManager does itself.
++  static const _ignored = {
++    'table',
++    'preup',
++    'postup',
++    'predown',
++    'postdown',
++    'saveconfig',
++  };
++
++  static WireGuardConfig parse(String text) {
++    String? section;
++    int? interfaceLine;
++    String? privateKey;
++    int? listenPort, mtu, fwmark;
++    final addresses = <(InternetAddress, int)>[];
++    final dns = <InternetAddress>[];
++    final dnsSearch = <String>[];
++    final peers = <Map<String, Object?>>[];
++
++    final lines = const LineSplitter().convert(text);
++    for (var i = 0; i < lines.length; i++) {
++      final n = i + 1;
++      final line = lines[i].split('#').first.trim();
++      if (line.isEmpty) continue;
++      if (line.startsWith('[') && line.endsWith(']')) {
++        section = line.substring(1, line.length - 1).trim().toLowerCase();
++        if (section == 'interface') {
++          if (interfaceLine != null) {
++            throw WireGuardFormatException('a second [Interface]', n);
++          }
++          interfaceLine = n;
++        } else if (section == 'peer') {
++          peers.add({'line': n});
++        } else {
++          throw WireGuardFormatException('unknown section $line', n);
++        }
++        continue;
++      }
++      final eq = line.indexOf('=');
++      if (eq <= 0) throw WireGuardFormatException('expected key = value', n);
++      final key = line.substring(0, eq).trim().toLowerCase();
++      final value = line.substring(eq + 1).trim();
++      List<String> list() => [
++        for (final v in value.split(','))
++          if (v.trim().isNotEmpty) v.trim(),
++      ];
++
++      if (section == 'interface') {
++        switch (key) {
++          case 'privatekey':
++            privateKey = _key(value, n);
++          case 'listenport':
++            listenPort = _int(value, n, max: 65535);
++          case 'mtu':
++            mtu = _int(value, n, min: 576, max: 65535);
++          case 'fwmark':
++            fwmark = value == 'off' ? null : _int(value, n, max: 0xffffffff);
++          case 'address':
++            addresses.addAll([for (final a in list()) _cidr(a, n)]);
++          case 'dns':
++            for (final d in list()) {
++              final ip = InternetAddress.tryParse(d);
++              ip == null ? dnsSearch.add(d) : dns.add(ip);
++            }
++          default:
++            if (!_ignored.contains(key)) {
++              throw WireGuardFormatException('unknown key $key', n);
++            }
++        }
++      } else if (section == 'peer') {
++        final peer = peers.last;
++        switch (key) {
++          case 'publickey':
++            peer['publicKey'] = _key(value, n);
++          case 'presharedkey':
++            peer['presharedKey'] = _key(value, n);
++          case 'allowedips':
++            final ips = (peer['allowedIps'] ??= <String>[]) as List<String>;
++            for (final a in list()) {
++              final (ip, prefix) = _cidr(a, n);
++              ips.add('${ip.address}/$prefix');
++            }
++          case 'endpoint':
++            peer['endpoint'] = _endpoint(value, n);
++          case 'persistentkeepalive':
++            peer['keepalive'] = value == 'off'
++                ? null
++                : _int(value, n, max: 65535);
++          default:
++            throw WireGuardFormatException('unknown key $key', n);
++        }
++      } else {
++        throw WireGuardFormatException('a key outside any section', n);
++      }
++    }
++
++    if (interfaceLine == null) {
++      throw const WireGuardFormatException('no [Interface] section');
++    }
++    if (privateKey == null) {
++      throw WireGuardFormatException('no PrivateKey', interfaceLine);
++    }
++    if (peers.isEmpty) throw const WireGuardFormatException('no [Peer]');
++    return WireGuardConfig(
++      privateKey: privateKey,
++      listenPort: listenPort,
++      mtu: mtu,
++      fwmark: fwmark,
++      addresses: addresses,
++      dns: dns,
++      dnsSearch: dnsSearch,
++      peers: [
++        for (final p in peers)
++          if (p['publicKey'] == null)
++            throw WireGuardFormatException('no PublicKey', p['line'] as int)
++          else
++            WireGuardPeer(
++              publicKey: p['publicKey'] as String,
++              presharedKey: (p['presharedKey'] as String?) ?? '',
++              endpoint: (p['endpoint'] as String?) ?? '',
++              allowedIps: (p['allowedIps'] as List<String>?) ?? const [],
++              persistentKeepalive: p['keepalive'] as int?,
++            ),
++      ],
++    );
++  }
++
++  static String _key(String value, int line) {
++    try {
++      if (base64.decode(value).length == 32) return value;
++    } on FormatException {
++      // Reported below.
++    }
++    throw WireGuardFormatException('not a WireGuard key', line);
++  }
++
++  static int _int(String value, int line, {int min = 0, required int max}) {
++    final v = value.startsWith('0x')
++        ? int.tryParse(value.substring(2), radix: 16)
++        : int.tryParse(value);
++    if (v == null || v < min || v > max) {
++      throw WireGuardFormatException('not a number in range: $value', line);
++    }
++    return v;
++  }
++
++  static (InternetAddress, int) _cidr(String value, int line) {
++    final parts = value.split('/');
++    final ip = InternetAddress.tryParse(parts.first);
++    if (ip == null || parts.length > 2) {
++      throw WireGuardFormatException('not an address: $value', line);
++    }
++    final max = ip.type == InternetAddressType.IPv4 ? 32 : 128;
++    final prefix = parts.length == 2 ? int.tryParse(parts[1]) : max;
++    if (prefix == null || prefix < 0 || prefix > max) {
++      throw WireGuardFormatException('not an address: $value', line);
++    }
++    return (ip, prefix);
++  }
++
++  static String _endpoint(String value, int line) {
++    final colon = value.lastIndexOf(':');
++    final port = colon < 0 ? null : int.tryParse(value.substring(colon + 1));
++    var host = colon < 0 ? '' : value.substring(0, colon);
++    if (host.startsWith('[') && host.endsWith(']')) {
++      host = host.substring(1, host.length - 1);
++      if (InternetAddress.tryParse(host)?.type != InternetAddressType.IPv6) {
++        host = '';
++      }
++    } else if (host.contains(':')) {
++      host = '';
++    }
++    if (host.isEmpty || port == null || port < 1 || port > 65535) {
++      throw WireGuardFormatException('not a host:port endpoint: $value', line);
++    }
++    return value;
++  }
++
++  List<(InternetAddress, int)> _addresses(InternetAddressType type) => [
++    for (final a in addresses)
++      if (a.$1.type == type) a,
++  ];
++
++  /// NetworkManager settings for this tunnel, shaped as `nmcli connection
++  /// import` would make them, but left off until it is switched on.
++  Map<String, Map<String, DBusValue>> toNetworkManager({
++    required String name,
++    required String interfaceName,
++    required String uuid,
++  }) {
++    final v4 = _addresses(InternetAddressType.IPv4);
++    final v6 = _addresses(InternetAddressType.IPv6);
++    final dns4 = [
++      for (final d in dns)
++        if (d.type == InternetAddressType.IPv4) d,
++    ];
++    final dns6 = [
++      for (final d in dns)
++        if (d.type == InternetAddressType.IPv6) d,
++    ];
++    // "~" sends every lookup to the tunnel's DNS, as nmcli's import does.
++    final search = DBusArray.string(dnsSearch.isEmpty ? ['~'] : dnsSearch);
++    DBusArray addressData(List<(InternetAddress, int)> list) =>
++        DBusArray(DBusSignature('a{sv}'), [
++          for (final (ip, prefix) in list)
++            DBusDict.stringVariant({
++              'address': DBusString(ip.address),
++              'prefix': DBusUint32(prefix),
++            }),
++        ]);
++
++    return {
++      'connection': {
++        'id': DBusString(name),
++        'uuid': DBusString(uuid),
++        'type': const DBusString('wireguard'),
++        'interface-name': DBusString(interfaceName),
++        'autoconnect': const DBusBoolean(false),
++      },
++      'wireguard': {
++        'private-key': DBusString(privateKey),
++        'private-key-flags': const DBusUint32(0),
++        if (listenPort != null) 'listen-port': DBusUint32(listenPort!),
++        if (mtu != null) 'mtu': DBusUint32(mtu!),
++        if (fwmark != null) 'fwmark': DBusUint32(fwmark!),
++        'peers': DBusArray(DBusSignature('a{sv}'), [
++          for (final p in peers)
++            DBusDict.stringVariant({
++              'public-key': DBusString(p.publicKey),
++              'allowed-ips': DBusArray.string(p.allowedIps),
++              if (p.endpoint.isNotEmpty) 'endpoint': DBusString(p.endpoint),
++              if (p.presharedKey.isNotEmpty) ...{
++                'preshared-key': DBusString(p.presharedKey),
++                'preshared-key-flags': const DBusUint32(0),
++              },
++              if (p.persistentKeepalive != null)
++                'persistent-keepalive': DBusUint32(p.persistentKeepalive!),
++            }),
++        ]),
++      },
++      'ipv4': v4.isEmpty
++          ? {'method': const DBusString('disabled')}
++          : {
++              'method': const DBusString('manual'),
++              'address-data': addressData(v4),
++              if (dns4.isNotEmpty) ...{
++                // NetworkManager wants IPv4 DNS as network-order integers.
++                'dns': DBusArray.uint32([
++                  for (final d in dns4)
++                    ByteData.sublistView(
++                      Uint8List.fromList(d.rawAddress),
++                    ).getUint32(0, Endian.little),
++                ]),
++                'dns-search': search,
++              },
++            },
++      'ipv6': v6.isEmpty
++          ? {'method': const DBusString('disabled')}
++          : {
++              'method': const DBusString('manual'),
++              'address-data': addressData(v6),
++              if (dns6.isNotEmpty) ...{
++                'dns': DBusArray(DBusSignature('ay'), [
++                  for (final d in dns6) DBusArray.byte(d.rawAddress),
++                ]),
++                if (dns4.isEmpty) 'dns-search': search,
++              },
++            },
++    };
++  }
++}
+diff --git a/lib/features/vpn/presentation/vpn_screen.dart b/lib/features/vpn/presentation/vpn_screen.dart
+new file mode 100644
+index 0000000..eacb460
+--- /dev/null
++++ b/lib/features/vpn/presentation/vpn_screen.dart
+@@ -0,0 +1,212 @@
++import 'package:flutter/material.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
++import 'package:mechanix_settings/core/constants/icons.dart';
++import 'package:mechanix_settings/features/vpn/blocs/vpn_bloc.dart';
++import 'package:mechanix_settings/features/vpn/data/vpn.dart';
++import 'package:mechanix_settings/features/vpn/data/vpn_service.dart';
++import 'package:mechanix_settings/l10n/app_localizations.dart';
++import 'package:widgets/widgets.dart';
++
++const _tilePadding = EdgeInsets.symmetric(vertical: 18, horizontal: 24);
++
++class VpnScreen extends StatelessWidget {
++  const VpnScreen({super.key});
++
++  static String? status(AppLocalizations l10n, VpnProfile p) =>
++      switch (p.state) {
++        VpnState.connecting => l10n.vpnConnecting,
++        VpnState.connected => l10n.vpnConnected,
++        VpnState.disconnecting => l10n.vpnDisconnecting,
++        VpnState.off => null,
++      };
++
++  static String notice(AppLocalizations l10n, VpnBlocState s) =>
++      switch (s.error) {
++        null => l10n.vpnImported(s.imported),
++        VpnError.notAuthorized => l10n.vpnNotAuthorized,
++        VpnError.invalidFile =>
++          s.errorLine == null
++              ? l10n.vpnInvalidFile
++              : l10n.vpnInvalidFileLine(s.errorLine!),
++        VpnError.failed =>
++          s.errorMessage.isEmpty ? l10n.vpnFailed : s.errorMessage,
++      };
++
++  Future<void> _confirmRemove(BuildContext context, VpnProfile p) {
++    final l10n = AppLocalizations.of(context)!;
++    final theme = Theme.of(context);
++    final bloc = context.read<VpnBloc>();
++    return MechanixBottomSheet.showModal<void>(
++      context: context,
++      showDragHandle: true,
++      builder: (sheet) => Padding(
++        padding: const EdgeInsets.only(
++          left: 24,
++          right: 24,
++          top: 12,
++          bottom: 32,
++        ),
++        child: Column(
++          mainAxisSize: MainAxisSize.min,
++          crossAxisAlignment: CrossAxisAlignment.start,
++          children: [
++            Text(
++              l10n.vpnRemovePrompt(p.name),
++              style: theme.textTheme.headlineSmall?.copyWith(
++                color: theme.colorScheme.onPrimary,
++              ),
++            ),
++            const SizedBox(height: 24),
++            Row(
++              spacing: 12,
++              children: [
++                Expanded(
++                  child: MechanixButton.outline(
++                    key: const ValueKey('vpn_remove_cancel'),
++                    size: ButtonSize.large,
++                    icon: ImageIcon(
++                      const AssetImage(SettingIcons.cancel),
++                      size: 32,
++                      color: theme.colorScheme.onSurface,
++                    ),
++                    label: l10n.close.toUpperCase(),
++                    onPressed: () => Navigator.pop(sheet),
++                  ),
++                ),
++                Expanded(
++                  child: MechanixButton(
++                    key: const ValueKey('vpn_remove_confirm'),
++                    size: ButtonSize.large,
++                    icon: ImageIcon(
++                      const AssetImage(SettingIcons.delete),
++                      color: theme.colorScheme.error,
++                      size: 32,
++                    ),
++                    label: l10n.vpnRemove.toUpperCase(),
++                    backgroundColor: theme.colorScheme.surfaceContainerHigh,
++                    foregroundColor: theme.colorScheme.error,
++                    onPressed: () {
++                      Navigator.pop(sheet);
++                      bloc.add(VpnRemoveRequested(p));
++                    },
++                  ),
++                ),
++              ],
++            ),
++          ],
++        ),
++      ),
++    );
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    final l10n = AppLocalizations.of(context)!;
++    final theme = Theme.of(context);
++    final muted = theme.textTheme.bodyMedium?.copyWith(
++      color: theme.colorScheme.onSurfaceVariant,
++    );
++
++    return BlocListener<VpnBloc, VpnBlocState>(
++      listenWhen: (a, b) => b.notice != a.notice,
++      listener: (context, state) => ScaffoldMessenger.of(
++        context,
++      ).showSnackBar(SnackBar(content: Text(notice(l10n, state)))),
++      child: Scaffold(
++        backgroundColor: theme.colorScheme.surfaceContainerLowest,
++        appBar: MechanixAppBar.small(
++          primary: false,
++          leading: MechanixIconButton.standard(
++            size: IconButtonSize.small,
++            icon: ImageIcon(
++              const AssetImage(SettingIcons.back),
++              color: theme.colorScheme.onSurface,
++            ),
++            onPressed: () => Navigator.pop(context),
++          ),
++          titleSpacing: 0,
++          leadingWidth: 48,
++          title: Text(
++            l10n.vpn.toUpperCase(),
++            style: theme.textTheme.headlineSmall!.copyWith(
++              color: theme.colorScheme.onSurface,
++            ),
++          ),
++          backgroundColor: Colors.transparent,
++        ),
++        body: BlocBuilder<VpnBloc, VpnBlocState>(
++          builder: (context, state) {
++            if (!state.loaded) {
++              return const Center(child: CircularProgressIndicator());
++            }
++            final profiles = state.profiles;
++            if (profiles == null) {
++              return Padding(
++                padding: const EdgeInsets.all(24),
++                child: Text(l10n.vpnUnavailable, style: muted),
++              );
++            }
++            final bloc = context.read<VpnBloc>();
++            return SingleChildScrollView(
++              child: Column(
++                spacing: 8,
++                crossAxisAlignment: CrossAxisAlignment.start,
++                children: [
++                  for (final p in profiles)
++                    MechanixListTile(
++                      key: ValueKey('vpn_${p.path}'),
++                      contentPadding: _tilePadding,
++                      labelText: p.name,
++                      supportingText: status(l10n, p),
++                      onTap: () => bloc.add(VpnToggled(p, !p.on)),
++                      trailingWidgets: [
++                        MechanixIconButton.standard(
++                          key: ValueKey('vpn_remove_${p.path}'),
++                          size: IconButtonSize.small,
++                          icon: ImageIcon(
++                            const AssetImage(SettingIcons.delete),
++                            color: theme.colorScheme.onSurfaceVariant,
++                          ),
++                          onPressed: () => _confirmRemove(context, p),
++                        ),
++                        MechanixSwitch(
++                          key: ValueKey('vpn_switch_${p.path}'),
++                          value: p.on,
++                          onChanged: (on) => bloc.add(VpnToggled(p, on)),
++                        ),
++                      ],
++                    ),
++                  if (profiles.isEmpty)
++                    Padding(
++                      padding: const EdgeInsets.symmetric(
++                        horizontal: 24,
++                        vertical: 8,
++                      ),
++                      child: Text(l10n.vpnEmpty, style: muted),
++                    ),
++                  MechanixListTile(
++                    key: const ValueKey('vpn_import'),
++                    contentPadding: _tilePadding,
++                    labelText: l10n.vpnImport,
++                    leadingWidgets: [
++                      ImageIcon(
++                        const AssetImage(SettingIcons.add),
++                        color: theme.colorScheme.onSurface,
++                      ),
++                    ],
++                    onTap: () => bloc.add(
++                      VpnImportRequested(
++                        title: l10n.vpnImport,
++                        acceptLabel: l10n.vpnImportAccept,
++                      ),
++                    ),
++                  ),
++                ],
++              ),
++            );
++          },
++        ),
++      ),
++    );
++  }
++}
+diff --git a/lib/l10n/app_en.arb b/lib/l10n/app_en.arb
+index deb0a50..432dff9 100644
+--- a/lib/l10n/app_en.arb
++++ b/lib/l10n/app_en.arb
+@@ -833,6 +833,36 @@
+       "version": {"type": "String"}
+     }
+   },
++  "vpn": "VPN",
++  "vpnImport": "Import a WireGuard file",
++  "vpnImportAccept": "Import",
++  "vpnEmpty": "No VPNs yet. Import a WireGuard configuration file, such as one downloaded from your VPN provider.",
++  "vpnUnavailable": "VPNs need NetworkManager, which isn't running.",
++  "vpnConnecting": "Connecting\u2026",
++  "vpnConnected": "Connected",
++  "vpnDisconnecting": "Disconnecting\u2026",
++  "vpnImported": "Added {name}.",
++  "@vpnImported": {
++    "placeholders": {
++      "name": {"type": "String"}
++    }
++  },
++  "vpnInvalidFile": "That isn't a WireGuard configuration file.",
++  "vpnInvalidFileLine": "That WireGuard file has a problem on line {line}.",
++  "@vpnInvalidFileLine": {
++    "placeholders": {
++      "line": {"type": "int"}
++    }
++  },
++  "vpnNotAuthorized": "The change was not allowed.",
++  "vpnFailed": "The VPN action failed.",
++  "vpnRemove": "Remove",
++  "vpnRemovePrompt": "Remove {name}?",
++  "@vpnRemovePrompt": {
++    "placeholders": {
++      "name": {"type": "String"}
++    }
++  },
+   "lockScreen": "Lock screen",
+   "lockScreenPin": "PIN",
+   "lockScreenPinOff": "Off",
+diff --git a/lib/l10n/app_localizations.dart b/lib/l10n/app_localizations.dart
+index 6f7141f..b03a562 100644
+--- a/lib/l10n/app_localizations.dart
++++ b/lib/l10n/app_localizations.dart
+@@ -2440,6 +2440,96 @@ abstract class AppLocalizations {
+   /// **'Go back to {version}'**
+   String updatesRollback(String version);
+ 
++  /// No description provided for @vpn.
++  ///
++  /// In en, this message translates to:
++  /// **'VPN'**
++  String get vpn;
++
++  /// No description provided for @vpnImport.
++  ///
++  /// In en, this message translates to:
++  /// **'Import a WireGuard file'**
++  String get vpnImport;
++
++  /// No description provided for @vpnImportAccept.
++  ///
++  /// In en, this message translates to:
++  /// **'Import'**
++  String get vpnImportAccept;
++
++  /// No description provided for @vpnEmpty.
++  ///
++  /// In en, this message translates to:
++  /// **'No VPNs yet. Import a WireGuard configuration file, such as one downloaded from your VPN provider.'**
++  String get vpnEmpty;
++
++  /// No description provided for @vpnUnavailable.
++  ///
++  /// In en, this message translates to:
++  /// **'VPNs need NetworkManager, which isn\'t running.'**
++  String get vpnUnavailable;
++
++  /// No description provided for @vpnConnecting.
++  ///
++  /// In en, this message translates to:
++  /// **'Connecting…'**
++  String get vpnConnecting;
++
++  /// No description provided for @vpnConnected.
++  ///
++  /// In en, this message translates to:
++  /// **'Connected'**
++  String get vpnConnected;
++
++  /// No description provided for @vpnDisconnecting.
++  ///
++  /// In en, this message translates to:
++  /// **'Disconnecting…'**
++  String get vpnDisconnecting;
++
++  /// No description provided for @vpnImported.
++  ///
++  /// In en, this message translates to:
++  /// **'Added {name}.'**
++  String vpnImported(String name);
++
++  /// No description provided for @vpnInvalidFile.
++  ///
++  /// In en, this message translates to:
++  /// **'That isn\'t a WireGuard configuration file.'**
++  String get vpnInvalidFile;
++
++  /// No description provided for @vpnInvalidFileLine.
++  ///
++  /// In en, this message translates to:
++  /// **'That WireGuard file has a problem on line {line}.'**
++  String vpnInvalidFileLine(int line);
++
++  /// No description provided for @vpnNotAuthorized.
++  ///
++  /// In en, this message translates to:
++  /// **'The change was not allowed.'**
++  String get vpnNotAuthorized;
++
++  /// No description provided for @vpnFailed.
++  ///
++  /// In en, this message translates to:
++  /// **'The VPN action failed.'**
++  String get vpnFailed;
++
++  /// No description provided for @vpnRemove.
++  ///
++  /// In en, this message translates to:
++  /// **'Remove'**
++  String get vpnRemove;
++
++  /// No description provided for @vpnRemovePrompt.
++  ///
++  /// In en, this message translates to:
++  /// **'Remove {name}?'**
++  String vpnRemovePrompt(String name);
++
+   /// No description provided for @lockScreen.
+   ///
+   /// In en, this message translates to:
+diff --git a/lib/l10n/app_localizations_en.dart b/lib/l10n/app_localizations_en.dart
+index ce5174d..e7506fa 100644
+--- a/lib/l10n/app_localizations_en.dart
++++ b/lib/l10n/app_localizations_en.dart
+@@ -1302,6 +1302,59 @@ class AppLocalizationsEn extends AppLocalizations {
+     return 'Go back to $version';
+   }
+ 
++  @override
++  String get vpn => 'VPN';
++
++  @override
++  String get vpnImport => 'Import a WireGuard file';
++
++  @override
++  String get vpnImportAccept => 'Import';
++
++  @override
++  String get vpnEmpty =>
++      'No VPNs yet. Import a WireGuard configuration file, such as one downloaded from your VPN provider.';
++
++  @override
++  String get vpnUnavailable =>
++      'VPNs need NetworkManager, which isn\'t running.';
++
++  @override
++  String get vpnConnecting => 'Connecting…';
++
++  @override
++  String get vpnConnected => 'Connected';
++
++  @override
++  String get vpnDisconnecting => 'Disconnecting…';
++
++  @override
++  String vpnImported(String name) {
++    return 'Added $name.';
++  }
++
++  @override
++  String get vpnInvalidFile => 'That isn\'t a WireGuard configuration file.';
++
++  @override
++  String vpnInvalidFileLine(int line) {
++    return 'That WireGuard file has a problem on line $line.';
++  }
++
++  @override
++  String get vpnNotAuthorized => 'The change was not allowed.';
++
++  @override
++  String get vpnFailed => 'The VPN action failed.';
++
++  @override
++  String get vpnRemove => 'Remove';
++
++  @override
++  String vpnRemovePrompt(String name) {
++    return 'Remove $name?';
++  }
++
+   @override
+   String get lockScreen => 'Lock screen';
+ 
+diff --git a/lib/main.dart b/lib/main.dart
+index 211e63b..decad0a 100644
+--- a/lib/main.dart
++++ b/lib/main.dart
+@@ -25,6 +25,7 @@ import 'package:mechanix_settings/features/controller/presentation/screens/contr
+ import 'package:mechanix_settings/features/developer/presentation/screens/developer_screen.dart';
+ import 'package:mechanix_settings/features/sleep/presentation/sleep_screen.dart';
+ import 'package:mechanix_settings/features/updates/presentation/updates_screen.dart';
++import 'package:mechanix_settings/features/vpn/presentation/vpn_screen.dart';
+ import 'package:mechanix_settings/features/performance/presentation/screens/performance_screen.dart';
+ import 'package:mechanix_settings/l10n/app_localizations.dart';
+ import 'package:mechanix_settings/app_blocs.dart';
+@@ -129,6 +130,7 @@ class MechanixSettingsApp extends StatelessWidget {
+             AppRoutes.developer: (_) => const DeveloperScreen(),
+             AppRoutes.sleep: (_) => const SleepScreen(),
+             AppRoutes.updates: (_) => const UpdatesScreen(),
++            AppRoutes.vpn: (_) => const VpnScreen(),
+           },
+         );
+       },
+diff --git a/test/features/vpn/vpn_test.dart b/test/features/vpn/vpn_test.dart
+new file mode 100644
+index 0000000..54bfb5f
+--- /dev/null
++++ b/test/features/vpn/vpn_test.dart
+@@ -0,0 +1,488 @@
++import 'dart:io';
++
++import 'package:bloc_test/bloc_test.dart';
++import 'package:dbus/dbus.dart';
++import 'package:flutter/material.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:mechanix_settings/features/vpn/blocs/vpn_bloc.dart';
++import 'package:mechanix_settings/features/vpn/data/vpn.dart';
++import 'package:mechanix_settings/features/vpn/data/vpn_repository.dart';
++import 'package:mechanix_settings/features/vpn/data/vpn_service.dart';
++import 'package:mechanix_settings/features/vpn/presentation/vpn_screen.dart';
++import 'package:mechanix_settings/l10n/app_localizations.dart';
++import 'package:mocktail/mocktail.dart';
++import 'package:widgets/widgets.dart';
++
++import 'wireguard_config_test.dart' show proton;
++
++const _settingsPath = '/org/freedesktop/NetworkManager/Settings';
++
++/// A saved profile.
++class FakeConnection extends DBusObject {
++  final FakeNetworkManager nm;
++  Map<String, Map<String, DBusValue>> settings;
++  FakeConnection(this.nm, String path, this.settings)
++    : super(DBusObjectPath(path));
++
++  @override
++  Future<DBusMethodResponse> handleMethodCall(DBusMethodCall call) async {
++    nm.calls.add('${call.name} ${path.value}');
++    switch (call.name) {
++      case 'GetSettings':
++        return DBusMethodSuccessResponse([
++          DBusDict(DBusSignature('s'), DBusSignature('a{sv}'), {
++            for (final e in settings.entries)
++              DBusString(e.key): DBusDict.stringVariant(e.value),
++          }),
++        ]);
++      case 'Delete':
++        await nm.remove(this);
++        return DBusMethodSuccessResponse();
++    }
++    return DBusMethodErrorResponse.unknownMethod();
++  }
++}
++
++/// A running connection.
++class FakeActive extends DBusObject {
++  final Map<String, DBusValue> props;
++  FakeActive(String path, this.props) : super(DBusObjectPath(path));
++
++  @override
++  Future<DBusMethodResponse> getAllProperties(String interface) async =>
++      DBusGetAllPropertiesResponse(props);
++}
++
++class FakeSettings extends DBusObject {
++  final FakeNetworkManager nm;
++  FakeSettings(this.nm) : super(DBusObjectPath(_settingsPath));
++
++  @override
++  Future<DBusMethodResponse> handleMethodCall(DBusMethodCall call) async {
++    nm.calls.add(call.name);
++    switch (call.name) {
++      case 'ListConnections':
++        return DBusMethodSuccessResponse([
++          DBusArray.objectPath([for (final c in nm.connections) c.path]),
++        ]);
++      case 'AddConnection':
++        if (nm.denyChanges) {
++          return DBusMethodErrorResponse(
++            'org.freedesktop.NetworkManager.PermissionDenied',
++          );
++        }
++        final settings = {
++          for (final e in call.values.first.asDict().entries)
++            e.key.asString(): e.value.asStringVariantDict(),
++        };
++        final c = await nm.addConnection(settings);
++        return DBusMethodSuccessResponse([c.path]);
++    }
++    return DBusMethodErrorResponse.unknownMethod();
++  }
++}
++
++/// NetworkManager's manager, settings, profiles and running connections.
++class FakeNetworkManager extends DBusObject {
++  final DBusClient side;
++  final calls = <String>[];
++  final connections = <FakeConnection>[];
++  final actives = <FakeActive>[];
++  bool denyChanges = false;
++  int _next = 1;
++
++  FakeNetworkManager(this.side)
++    : super(DBusObjectPath('/org/freedesktop/NetworkManager'));
++
++  Future<FakeConnection> addConnection(
++    Map<String, Map<String, DBusValue>> settings,
++  ) async {
++    final c = FakeConnection(this, '$_settingsPath/${_next++}', settings);
++    connections.add(c);
++    await side.registerObject(c);
++    return c;
++  }
++
++  Future<void> remove(FakeConnection c) async {
++    connections.remove(c);
++    await side.unregisterObject(c);
++  }
++
++  Future<FakeActive> activate(FakeConnection c, {int state = 2}) async {
++    final a = FakeActive(
++      '/org/freedesktop/NetworkManager/ActiveConnection/${_next++}',
++      {
++        'Type': c.settings['connection']!['type']!,
++        'Id': c.settings['connection']!['id']!,
++        'State': DBusUint32(state),
++        'Connection': c.path,
++      },
++    );
++    actives.add(a);
++    await side.registerObject(a);
++    return a;
++  }
++
++  @override
++  Future<DBusMethodResponse> getProperty(String interface, String name) async {
++    if (name == 'ActiveConnections') {
++      return DBusGetPropertyResponse(
++        DBusArray.objectPath([for (final a in actives) a.path]),
++      );
++    }
++    return DBusMethodErrorResponse.unknownProperty();
++  }
++
++  @override
++  Future<DBusMethodResponse> handleMethodCall(DBusMethodCall call) async {
++    final target = call.values.first.asObjectPath().value;
++    calls.add('${call.name} $target');
++    if (denyChanges) {
++      return DBusMethodErrorResponse(
++        'org.freedesktop.NetworkManager.PermissionDenied',
++      );
++    }
++    switch (call.name) {
++      case 'ActivateConnection':
++        final a = await activate(
++          connections.firstWhere((c) => c.path.value == target),
++        );
++        return DBusMethodSuccessResponse([a.path]);
++      case 'DeactivateConnection':
++        final a = actives.firstWhere((a) => a.path.value == target);
++        actives.remove(a);
++        await side.unregisterObject(a);
++        return DBusMethodSuccessResponse();
++    }
++    return DBusMethodErrorResponse.unknownMethod();
++  }
++}
++
++Map<String, Map<String, DBusValue>> profile(
++  String name, {
++  String type = 'wireguard',
++  String interface = '',
++}) => {
++  'connection': {
++    'id': DBusString(name),
++    'type': DBusString(type),
++    'interface-name': DBusString(interface),
++    'timestamp': const DBusUint64(1767225600),
++  },
++};
++
++class MockVpnBloc extends MockBloc<VpnEvent, VpnBlocState> implements VpnBloc {}
++
++void main() {
++  setUpAll(() {
++    registerFallbackValue(const VpnStarted());
++    registerFallbackValue(Uri());
++  });
++
++  group('NetworkManager', () {
++    late DBusAddress address;
++    late FakeNetworkManager nm;
++    late DBusClient client;
++
++    setUp(() async {
++      final bus = DBusServer();
++      address = await bus.listenAddress(
++        DBusAddress.unix(dir: Directory.systemTemp),
++      );
++      addTearDown(bus.close);
++      final side = DBusClient(address);
++      addTearDown(side.close);
++      await side.requestName(VpnService.busName);
++      nm = FakeNetworkManager(side);
++      await side.registerObject(nm);
++      await side.registerObject(FakeSettings(nm));
++      client = DBusClient(address);
++      addTearDown(client.close);
++    });
++
++    test('lists WireGuard profiles with their state', () async {
++      final home = await nm.addConnection(
++        profile('Home Wi-Fi', type: '802-11-wireless'),
++      );
++      final nl = await nm.addConnection(
++        profile('NL-FREE#42', interface: 'wg0'),
++      );
++      await nm.addConnection(profile('CH-7', interface: 'wg1'));
++      await nm.activate(home);
++      final active = await nm.activate(nl, state: 1);
++
++      final profiles = (await VpnService(client).read())!;
++      expect(profiles.map((p) => p.name), ['NL-FREE#42', 'CH-7']);
++      expect(profiles[0].state, VpnState.connecting);
++      expect(profiles[0].activePath, active.path.value);
++      expect(profiles[0].interfaceName, 'wg0');
++      expect(profiles[0].lastUsed, 1767225600);
++      expect(profiles[1].state, VpnState.off);
++      expect(profiles[1].activePath, isNull);
++    });
++
++    test('nothing without NetworkManager', () async {
++      final other = DBusClient(address);
++      addTearDown(other.close);
++      final bus = DBusServer();
++      final empty = await bus.listenAddress(
++        DBusAddress.unix(dir: Directory.systemTemp),
++      );
++      addTearDown(bus.close);
++      final lonely = DBusClient(empty);
++      addTearDown(lonely.close);
++      expect(await VpnService(lonely).read(), isNull);
++    });
++
++    test('imports a file, switches one VPN at a time, and removes', () async {
++      final dir = await Directory.systemTemp.createTemp('vpn_test');
++      addTearDown(() => dir.delete(recursive: true));
++      final file = File('${dir.path}/NL-FREE#42.conf')
++        ..writeAsStringSync(proton);
++      final other = await nm.addConnection(profile('CH-7', interface: 'wg0'));
++      final running = await nm.activate(other);
++      final repo = VpnRepositoryImpl(
++        system: client,
++        session: client,
++        interfaces: () async => {'lo', 'wlan0', 'wg1'},
++      );
++
++      expect(await repo.import(file.uri), 'NL-FREE#42');
++      final added = nm.connections.last.settings;
++      expect(added['connection']!['id'], const DBusString('NL-FREE#42'));
++      // wg0 is CH-7's and wg1 is on the system already.
++      expect(added['connection']!['interface-name'], const DBusString('wg2'));
++      expect(added['connection']!['autoconnect'], const DBusBoolean(false));
++      expect(added['ipv4']!['method'], const DBusString('manual'));
++
++      // The same file again gets its own name.
++      expect(await repo.import(file.uri), 'NL-FREE#42 (2)');
++
++      final nl = (await repo.read())!.firstWhere((p) => p.name == 'NL-FREE#42');
++      nm.calls.clear();
++      await repo.setOn(nl, true);
++      expect(nm.calls.where((c) => c.contains('Connection /')), [
++        'DeactivateConnection ${running.path.value}',
++        'ActivateConnection ${nl.path}',
++      ]);
++
++      final on = (await repo.read())!.firstWhere((p) => p.name == 'NL-FREE#42');
++      expect(on.state, VpnState.connected);
++      await repo.remove(on);
++      expect(nm.actives, isEmpty);
++      expect(nm.connections.map((c) => c.settings['connection']!['id']), [
++        const DBusString('CH-7'),
++        const DBusString('NL-FREE#42 (2)'),
++      ]);
++    });
++
++    test('reports bad files and refusals', () async {
++      final dir = await Directory.systemTemp.createTemp('vpn_test');
++      addTearDown(() => dir.delete(recursive: true));
++      final repo = VpnRepositoryImpl(
++        system: client,
++        session: client,
++        interfaces: () async => {},
++      );
++      Matcher fails(VpnError error, [int? line]) => throwsA(
++        isA<VpnException>()
++            .having((e) => e.error, 'error', error)
++            .having((e) => e.line, 'line', line),
++      );
++
++      final html = File('${dir.path}/download.conf')
++        ..writeAsStringSync('<!doctype html>\n<p>Sign in</p>');
++      await expectLater(repo.import(html.uri), fails(VpnError.invalidFile, 1));
++      final binary = File('${dir.path}/x.conf')
++        ..writeAsBytesSync([0xff, 0xfe, 0]);
++      await expectLater(repo.import(binary.uri), fails(VpnError.invalidFile));
++      final huge = File('${dir.path}/huge.conf')
++        ..writeAsStringSync('#' * (65 * 1024));
++      await expectLater(repo.import(huge.uri), fails(VpnError.invalidFile));
++      await expectLater(
++        repo.import(Uri.file('${dir.path}/missing.conf')),
++        fails(VpnError.failed),
++      );
++
++      nm.denyChanges = true;
++      final good = File('${dir.path}/ok.conf')..writeAsStringSync(proton);
++      await expectLater(repo.import(good.uri), fails(VpnError.notAuthorized));
++      final c = await nm.addConnection(profile('CH-7'));
++      await expectLater(
++        repo.setOn(VpnProfile(path: c.path.value, name: 'CH-7'), true),
++        fails(VpnError.notAuthorized),
++      );
++    });
++
++    test('names profiles after their files', () {
++      expect(
++        VpnRepositoryImpl.profileName(Uri.file('/d/NL-FREE#42.conf')),
++        'NL-FREE#42',
++      );
++      expect(
++        VpnRepositoryImpl.profileName(Uri.file('/d/wg-US-CA-9.CONF')),
++        'wg-US-CA-9',
++      );
++      expect(VpnRepositoryImpl.profileName(Uri.file('/d/.conf')), 'WireGuard');
++    });
++  });
++
++  group('VpnScreen', () {
++    late MockVpnBloc bloc;
++
++    Future<AppLocalizations> pump(WidgetTester tester, VpnBlocState s) async {
++      bloc = MockVpnBloc();
++      when(() => bloc.state).thenReturn(s);
++      await tester.pumpWidget(
++        MaterialApp(
++          localizationsDelegates: AppLocalizations.localizationsDelegates,
++          supportedLocales: AppLocalizations.supportedLocales,
++          home: BlocProvider<VpnBloc>.value(
++            value: bloc,
++            child: const VpnScreen(),
++          ),
++        ),
++      );
++      await tester.pumpAndSettle();
++      return AppLocalizations.of(tester.element(find.byType(VpnScreen)))!;
++    }
++
++    const nl = VpnProfile(
++      path: '/p/1',
++      name: 'NL-FREE#42',
++      state: VpnState.connected,
++      activePath: '/a/1',
++    );
++    const ch = VpnProfile(path: '/p/2', name: 'CH-7');
++
++    testWidgets('no profiles explains how to add one', (tester) async {
++      final l10n = await pump(
++        tester,
++        const VpnBlocState(loaded: true, profiles: []),
++      );
++      expect(find.text(l10n.vpnEmpty), findsOneWidget);
++      await tester.tap(find.byKey(const ValueKey('vpn_import')));
++      verify(
++        () => bloc.add(
++          VpnImportRequested(
++            title: l10n.vpnImport,
++            acceptLabel: l10n.vpnImportAccept,
++          ),
++        ),
++      ).called(1);
++    });
++
++    testWidgets('profiles show their state and switch', (tester) async {
++      final l10n = await pump(
++        tester,
++        const VpnBlocState(loaded: true, profiles: [nl, ch]),
++      );
++      expect(find.text(l10n.vpnConnected), findsOneWidget);
++      expect(find.text(l10n.vpnEmpty), findsNothing);
++      final nlSwitch = tester.widget<MechanixSwitch>(
++        find.byKey(const ValueKey('vpn_switch_/p/1')),
++      );
++      expect(nlSwitch.value, isTrue);
++      await tester.tap(find.text('CH-7'));
++      verify(() => bloc.add(const VpnToggled(ch, true))).called(1);
++      await tester.tap(find.text('NL-FREE#42'));
++      verify(() => bloc.add(const VpnToggled(nl, false))).called(1);
++    });
++
++    testWidgets('removing asks first', (tester) async {
++      final l10n = await pump(
++        tester,
++        const VpnBlocState(loaded: true, profiles: [ch]),
++      );
++      await tester.tap(find.byKey(const ValueKey('vpn_remove_/p/2')));
++      await tester.pumpAndSettle();
++      expect(find.text(l10n.vpnRemovePrompt('CH-7')), findsOneWidget);
++      verifyNever(() => bloc.add(any()));
++      await tester.tap(find.byKey(const ValueKey('vpn_remove_confirm')));
++      await tester.pumpAndSettle();
++      verify(() => bloc.add(const VpnRemoveRequested(ch))).called(1);
++    });
++
++    testWidgets('without NetworkManager it says so', (tester) async {
++      final l10n = await pump(tester, const VpnBlocState(loaded: true));
++      expect(find.text(l10n.vpnUnavailable), findsOneWidget);
++      expect(find.byKey(const ValueKey('vpn_import')), findsNothing);
++    });
++
++    test('notices', () {
++      final l10n = lookupAppLocalizations(const Locale('en'));
++      expect(
++        VpnScreen.notice(l10n, const VpnBlocState(imported: 'CH-7')),
++        'Added CH-7.',
++      );
++      expect(
++        VpnScreen.notice(
++          l10n,
++          const VpnBlocState(error: VpnError.invalidFile, errorLine: 3),
++        ),
++        l10n.vpnInvalidFileLine(3),
++      );
++      expect(
++        VpnScreen.notice(l10n, const VpnBlocState(error: VpnError.invalidFile)),
++        l10n.vpnInvalidFile,
++      );
++      expect(
++        VpnScreen.notice(
++          l10n,
++          const VpnBlocState(error: VpnError.notAuthorized),
++        ),
++        l10n.vpnNotAuthorized,
++      );
++    });
++  });
++
++  group('VpnBloc', () {
++    blocTest<VpnBloc, VpnBlocState>(
++      'a cancelled import says nothing',
++      build: () {
++        final repo = MockVpnRepository();
++        when(
++          () => repo.pickFile(
++            title: any(named: 'title'),
++            acceptLabel: any(named: 'acceptLabel'),
++          ),
++        ).thenAnswer((_) async => null);
++        when(repo.read).thenAnswer((_) async => const []);
++        return VpnBloc(repo);
++      },
++      act: (b) => b.add(const VpnImportRequested(title: 't', acceptLabel: 'a')),
++      expect: () => <VpnBlocState>[],
++    );
++
++    blocTest<VpnBloc, VpnBlocState>(
++      'an import reports the new profile once',
++      build: () {
++        final repo = MockVpnRepository();
++        when(
++          () => repo.pickFile(
++            title: any(named: 'title'),
++            acceptLabel: any(named: 'acceptLabel'),
++          ),
++        ).thenAnswer((_) async => Uri.file('/d/CH-7.conf'));
++        when(() => repo.import(any())).thenAnswer((_) async => 'CH-7');
++        when(repo.read).thenAnswer((_) async => const [ch]);
++        return VpnBloc(repo);
++      },
++      act: (b) => b.add(const VpnImportRequested(title: 't', acceptLabel: 'a')),
++      expect: () => [
++        const VpnBlocState(notice: 1, imported: 'CH-7'),
++        const VpnBlocState(
++          loaded: true,
++          profiles: [ch],
++          notice: 1,
++          imported: 'CH-7',
++        ),
++      ],
++    );
++  });
++}
++
++const ch = VpnProfile(path: '/p/2', name: 'CH-7');
++
++class MockVpnRepository extends Mock implements VpnRepository {}
+diff --git a/test/features/vpn/wireguard_config_test.dart b/test/features/vpn/wireguard_config_test.dart
+new file mode 100644
+index 0000000..9313893
+--- /dev/null
++++ b/test/features/vpn/wireguard_config_test.dart
+@@ -0,0 +1,211 @@
++import 'dart:io';
++
++import 'package:dbus/dbus.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:mechanix_settings/features/vpn/data/wireguard_config.dart';
++
++// Test keys only: 32 bytes each, base64.
++const privateKey = 'yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=';
++const publicKey = 'xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=';
++const presharedKey = 'FpCyhws9cxwWoV4xELtfJvjJN+zQVRPISllRWgeopVE=';
++
++/// Shaped like the files Proton VPN's site hands out.
++const proton =
++    '''
++[Interface]
++# Key for handheld
++# Bouncing = 3
++# NetShield = 1
++# Moderate NAT = off
++# VPN Accelerator = on
++PrivateKey = $privateKey
++Address = 10.2.0.2/32
++DNS = 10.2.0.1
++
++[Peer]
++# NL-FREE#42
++PublicKey = $publicKey
++AllowedIPs = 0.0.0.0/0, ::/0
++Endpoint = 192.0.2.10:51820
++''';
++
++void main() {
++  group('parse', () {
++    test('reads a Proton VPN file', () {
++      final c = WireGuardConfig.parse(proton);
++      expect(c.privateKey, privateKey);
++      expect(c.addresses.single.$1.address, '10.2.0.2');
++      expect(c.addresses.single.$2, 32);
++      expect(c.dns.single.address, '10.2.0.1');
++      expect(c.dnsSearch, isEmpty);
++      final peer = c.peers.single;
++      expect(peer.publicKey, publicKey);
++      expect(peer.allowedIps, ['0.0.0.0/0', '::/0']);
++      expect(peer.endpoint, '192.0.2.10:51820');
++      expect(peer.presharedKey, isEmpty);
++      expect(peer.persistentKeepalive, isNull);
++    });
++
++    test('takes keys in any case, repeats, and everything optional', () {
++      final c = WireGuardConfig.parse('''
++[interface]
++privatekey=$privateKey
++address = 10.64.0.2/32
++ADDRESS = fc00:bbbb::2/128
++ListenPort = 51820
++MTU = 1380
++FwMark = 0xca6c
++DNS = 10.64.0.1, fc00:bbbb::1, corp.example
++PostUp = iptables -A something
++Table = off
++
++[Peer]
++PublicKey = $publicKey
++PresharedKey = $presharedKey
++AllowedIPs = 10.0.0.0/8
++AllowedIPs = 192.168.5.1
++Endpoint = [2001:db8::1]:443
++PersistentKeepalive = 25
++
++[Peer]
++PublicKey = $publicKey
++Endpoint = vpn.example.com:51820
++''');
++      expect(c.addresses.map((a) => '${a.$1.address}/${a.$2}'), [
++        '10.64.0.2/32',
++        'fc00:bbbb::2/128',
++      ]);
++      expect(c.listenPort, 51820);
++      expect(c.mtu, 1380);
++      expect(c.fwmark, 0xca6c);
++      expect(c.dns.map((d) => d.address), ['10.64.0.1', 'fc00:bbbb::1']);
++      expect(c.dnsSearch, ['corp.example']);
++      expect(c.peers, hasLength(2));
++      expect(c.peers[0].allowedIps, ['10.0.0.0/8', '192.168.5.1/32']);
++      expect(c.peers[0].endpoint, '[2001:db8::1]:443');
++      expect(c.peers[0].presharedKey, presharedKey);
++      expect(c.peers[0].persistentKeepalive, 25);
++      expect(c.peers[1].endpoint, 'vpn.example.com:51820');
++    });
++
++    void rejects(String text, {int? line}) => expect(
++      () => WireGuardConfig.parse(text),
++      throwsA(
++        isA<WireGuardFormatException>().having((e) => e.line, 'line', line),
++      ),
++    );
++
++    test('rejects what is not a WireGuard file', () {
++      rejects('');
++      rejects('<html>Sign in</html>', line: 1);
++      rejects('[Peer]\nPublicKey = $publicKey\n');
++      rejects(
++        '[Interface]\nAddress = 10.2.0.2/32\n[Peer]\nPublicKey = $publicKey\n',
++        line: 1,
++      );
++      rejects('[Interface]\nPrivateKey = $privateKey\n');
++    });
++
++    test('points at the line at fault', () {
++      rejects('[Interface]\nPrivateKey = short\n', line: 2);
++      rejects(
++        '[Interface]\nPrivateKey = $privateKey\nAddress = 10.2.0.300/32\n',
++        line: 3,
++      );
++      rejects(
++        '[Interface]\nPrivateKey = $privateKey\nAddress = 10.2.0.2/33\n',
++        line: 3,
++      );
++      rejects(
++        '[Interface]\nPrivateKey = $privateKey\nColour = blue\n',
++        line: 3,
++      );
++      rejects(
++        '[Interface]\nPrivateKey = $privateKey\n[Peer]\nPublicKey = $publicKey\nEndpoint = 192.0.2.10\n',
++        line: 5,
++      );
++      rejects(
++        '[Interface]\nPrivateKey = $privateKey\n[Peer]\nPublicKey = $publicKey\nEndpoint = 2001:db8::1:51820\n',
++        line: 5,
++      );
++      rejects(
++        '[Interface]\nPrivateKey = $privateKey\n[Peer]\nAllowedIPs = 0.0.0.0/0\n',
++        line: 3,
++      );
++      rejects('[Interface]\nPrivateKey = $privateKey\n[Interface]\n', line: 3);
++    });
++  });
++
++  group('toNetworkManager', () {
++    test("matches nmcli's import, left off", () {
++      final s = WireGuardConfig.parse(
++        proton,
++      ).toNetworkManager(name: 'NL-FREE#42', interfaceName: 'wg0', uuid: 'u');
++      expect(s['connection'], {
++        'id': const DBusString('NL-FREE#42'),
++        'uuid': const DBusString('u'),
++        'type': const DBusString('wireguard'),
++        'interface-name': const DBusString('wg0'),
++        'autoconnect': const DBusBoolean(false),
++      });
++      expect(s['wireguard']!['private-key'], const DBusString(privateKey));
++      expect(s['wireguard']!['private-key-flags'], const DBusUint32(0));
++      expect(
++        s['wireguard']!['peers'],
++        DBusArray(DBusSignature('a{sv}'), [
++          DBusDict.stringVariant({
++            'public-key': const DBusString(publicKey),
++            'allowed-ips': DBusArray.string(['0.0.0.0/0', '::/0']),
++            'endpoint': const DBusString('192.0.2.10:51820'),
++          }),
++        ]),
++      );
++      expect(s['ipv4']!['method'], const DBusString('manual'));
++      expect(
++        s['ipv4']!['address-data'],
++        DBusArray(DBusSignature('a{sv}'), [
++          DBusDict.stringVariant({
++            'address': const DBusString('10.2.0.2'),
++            'prefix': const DBusUint32(32),
++          }),
++        ]),
++      );
++      // 10.2.0.1 in network byte order, read as a little-endian integer.
++      expect(
++        s['ipv4']!['dns'],
++        DBusArray.uint32([10 | 2 << 8 | 0 << 16 | 1 << 24]),
++      );
++      expect(s['ipv4']!['dns-search'], DBusArray.string(['~']));
++      expect(s['ipv6'], {'method': const DBusString('disabled')});
++    });
++
++    test('carries IPv6, search domains and peer options', () {
++      final s = WireGuardConfig.parse('''
++[Interface]
++PrivateKey = $privateKey
++Address = fc00:bbbb::2/128
++DNS = fc00:bbbb::1, corp.example
++[Peer]
++PublicKey = $publicKey
++PresharedKey = $presharedKey
++PersistentKeepalive = 25
++AllowedIPs = ::/0
++''').toNetworkManager(name: 'n', interfaceName: 'wg1', uuid: 'u');
++      expect(s['ipv4'], {'method': const DBusString('disabled')});
++      expect(s['ipv6']!['method'], const DBusString('manual'));
++      expect(
++        s['ipv6']!['dns'],
++        DBusArray(DBusSignature('ay'), [
++          DBusArray.byte(InternetAddress('fc00:bbbb::1').rawAddress),
++        ]),
++      );
++      expect(s['ipv6']!['dns-search'], DBusArray.string(['corp.example']));
++      final peer = (s['wireguard']!['peers'] as DBusArray).children.single
++          .asStringVariantDict();
++      expect(peer['preshared-key'], const DBusString(presharedKey));
++      expect(peer['preshared-key-flags'], const DBusUint32(0));
++      expect(peer['persistent-keepalive'], const DBusUint32(25));
++      expect(peer.containsKey('endpoint'), isFalse);
++    });
++  });
++}
+-- 
+2.98.0
+
