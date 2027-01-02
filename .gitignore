@@ -14,3 +14,6 @@ __pycache__/
 .DS_Store
 *.swp
 *~
+
+# Cargo build output of in-tree Rust packages
+target/
