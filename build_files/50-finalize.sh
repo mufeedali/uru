@@ -110,7 +110,6 @@ for package in \
     fastrpc \
     hexagonrpc \
     inputplumber \
-    libssc \
     mangohud \
     mesa-vulkan-drivers \
     NetworkManager \
@@ -123,6 +122,11 @@ for package in \
         *) echo "ERROR: patched .armada package not installed: ${package}" >&2; exit 1 ;;
     esac
 done
+# libssc is Uru's build of Armada's recipe (packages/libssc), without Terra's tooling.
+case "$(rpm -q --qf '%{release}' libssc 2>/dev/null)" in
+    *uru*) ;;
+    *) echo "ERROR: Uru's libssc build not installed" >&2; exit 1 ;;
+esac
 
 # RP6 udev/permission policy is Uru-owned; ensure audited Armada leftovers are
 # gone and our minimal rule/module set landed.
