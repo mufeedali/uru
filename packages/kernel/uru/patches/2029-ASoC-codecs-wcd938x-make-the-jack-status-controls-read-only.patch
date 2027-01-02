@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mufeed Ali <me@mufeed.dev>
+Date: Sat, 2 Jan 2027 10:20:00 +0530
+Subject: [PATCH] ASoC: codecs: wcd938x: make the jack status controls read-only
+
+"HPH Type", "HPHL Impedance" and "HPHR Impedance" report what MBHC detected
+on the headphone jack and have no put handler, but SOC_SINGLE_EXT() leaves
+them with the default read-write access. alsactl then saves them with the
+mixer state and, on every restore, fails to write them back:
+
+  Cannot write control 'numid=19,iface=MIXER,name='HPHL Impedance'' :
+  Operation not permitted
+
+Declare them read-only, and volatile since their values change with the
+plugged jack.
+---
+ sound/soc/codecs/wcd938x.c | 15 +++++++++------
+ 1 file changed, 9 insertions(+), 6 deletions(-)
+
+diff --git a/sound/soc/codecs/wcd938x.c b/sound/soc/codecs/wcd938x.c
+index d728521..9bdf351 100644
+--- a/sound/soc/codecs/wcd938x.c
++++ b/sound/soc/codecs/wcd938x.c
+@@ -2533,16 +2533,20 @@ static int wcd938x_hph_impedance_get(struct snd_kcontrol *kcontrol,
+ 	return 0;
+ }
+ 
++/* Jack status reported by MBHC: read-only, and it changes with the plugged jack */
++#define WCD938X_JACK_STATUS(xname, xshift, xmax, xhandler_get) \
++{	.iface = SNDRV_CTL_ELEM_IFACE_MIXER, .name = xname, \
++	.access = SNDRV_CTL_ELEM_ACCESS_READ | SNDRV_CTL_ELEM_ACCESS_VOLATILE, \
++	.info = snd_soc_info_volsw, .get = xhandler_get, \
++	.private_value = SOC_SINGLE_VALUE(0, xshift, 0, xmax, 0, 0) }
++
+ static const struct snd_kcontrol_new hph_type_detect_controls[] = {
+-	SOC_SINGLE_EXT("HPH Type", 0, 0, WCD_MBHC_HPH_STEREO, 0,
+-		       wcd938x_get_hph_type, NULL),
++	WCD938X_JACK_STATUS("HPH Type", 0, WCD_MBHC_HPH_STEREO, wcd938x_get_hph_type),
+ };
+ 
+ static const struct snd_kcontrol_new impedance_detect_controls[] = {
+-	SOC_SINGLE_EXT("HPHL Impedance", 0, 0, INT_MAX, 0,
+-		       wcd938x_hph_impedance_get, NULL),
+-	SOC_SINGLE_EXT("HPHR Impedance", 0, 1, INT_MAX, 0,
+-		       wcd938x_hph_impedance_get, NULL),
++	WCD938X_JACK_STATUS("HPHL Impedance", 0, INT_MAX, wcd938x_hph_impedance_get),
++	WCD938X_JACK_STATUS("HPHR Impedance", 1, INT_MAX, wcd938x_hph_impedance_get),
+ };
+ 
+ static int wcd938x_mbhc_init(struct snd_soc_component *component)

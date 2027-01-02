@@ -26,6 +26,8 @@
 # Internal mics (SoundWire highest port, tx-macro routes).
 2013-soundwire-qcom-allow-the-highest-numbered-port-to-be-allocated.patch
 2014-ASoC-codecs-lpass-tx-macro-fix-SWR_MIC10-11-routes-of-TX-SMIC-MUX0.patch
+# Headphone jack status controls are read-only (alsactl stops failing to restore them).
+2029-ASoC-codecs-wcd938x-make-the-jack-status-controls-read-only.patch
 # Crash log of a suspend that never comes back.
 2022-pstore-ram-accept-a-dynamically-allocated-reserved-memory-region.patch
 # Backlight power changes reach userspace (the LED service follows the display).
