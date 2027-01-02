@@ -41,7 +41,6 @@ Kernel patches live in `packages/kernel/uru/` (listed in its `series`), other pa
   runtime suspend wait its full idle timeout before forcing the GPU off. `2017`.
 - **Aborted suspend breaking USB:** a dwc3-qcom controller that was runtime suspended when an aborted
   system suspend began was fully resumed without its power domain. `2021`.
-- **pmic_glink worker touching devices during suspend:** backport of upstream c7c56b6ec077. `2025`.
 - **Type-C changes handled mid-resume:** UCSI connector changes reported during resume were handled
   before devices finished resuming. They now wait until tasks are thawed. `2026`.
 - **Stick LED controllers slowing resume:** the htr3212 was powered up and rewritten on every resume
@@ -50,8 +49,6 @@ Kernel patches live in `packages/kernel/uru/` (listed in its `series`), other pa
   uevent, so the LED service never saw the display go dark or come back. `2028`.
 - **LPASS kept powered across sleep:** the LPI pin controller stayed runtime active through system
   sleep while a SoundWire codec was held active for jack detection. `2010`.
-- **Microphones missing:** SoundWire could not allocate the highest numbered master port (`2013`), and
-  the lpass-tx-macro routed SWR_MIC10/11 to each other's inputs (`2014`).
 - **Headphone jack controls restored on every boot:** wcd938x's `HPH Type` and `HPHL`/`HPHR Impedance`
   are read-only in practice but advertised read-write, so `alsactl` saved them and failed to write
   them back (`Operation not permitted`) on each restore. `2029`.

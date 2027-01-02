@@ -13,15 +13,20 @@ and irq enable from delayed work 300 ms later. Suspend cancels the work; if
 it had not run, the irq is still disabled, so suspend skips its own
 disable_irq() to keep the depth balanced. Remove cancels it as well. Touch
 becomes usable about when the panel does, instead of delaying it.
+
+A board that wakes on a double tap keeps the controller powered in
+suspend and switches it to gesture mode, which needs the controller up.
+If wakeup was enabled while a power-off resume was still pending, suspend
+waits out the 300 ms and finishes that resume first, so gesture mode finds
+the registers restored and the irq enabled.
 ---
- drivers/input/touchscreen/edt-ft5x06.c | 36 ++++++++++++++++++++------
- 1 file changed, 28 insertions(+), 8 deletions(-)
+ drivers/input/touchscreen/edt-ft5x06.c | 46 ++++++++++++++++++++++----
+ 1 file changed, 38 insertions(+), 8 deletions(-)
 
 diff --git a/drivers/input/touchscreen/edt-ft5x06.c b/drivers/input/touchscreen/edt-ft5x06.c
-index a627ed3fd..ac2962703 100644
 --- a/drivers/input/touchscreen/edt-ft5x06.c
 +++ b/drivers/input/touchscreen/edt-ft5x06.c
-@@ -148,6 +148,11 @@ struct edt_ft5x06_ts_data {
+@@ -153,6 +153,11 @@ struct edt_ft5x06_ts_data {
  	unsigned int crc_errors;
  	unsigned int header_errors;
  	bool no_regmap_bulk_read;
@@ -33,7 +38,7 @@ index a627ed3fd..ac2962703 100644
  	bool drop_unused;
  };
  
-@@ -1154,6 +1159,8 @@ static void edt_ft5x06_disable_regulators(void *arg)
+@@ -1162,6 +1167,8 @@ static void edt_ft5x06_disable_regulator
  	regulator_disable(data->iovcc);
  }
  
@@ -42,7 +47,7 @@ index a627ed3fd..ac2962703 100644
  static int edt_ft5x06_ts_probe(struct i2c_client *client)
  {
  	const struct i2c_device_id *id = i2c_client_get_device_id(client);
-@@ -1173,6 +1180,7 @@ static int edt_ft5x06_ts_probe(struct i2c_client *client)
+@@ -1181,6 +1188,7 @@ static int edt_ft5x06_ts_probe(struct i2
  		dev_err(&client->dev, "failed to allocate driver data.\n");
  		return -ENOMEM;
  	}
@@ -50,7 +55,7 @@ index a627ed3fd..ac2962703 100644
  
  	tsdata->regmap = regmap_init_i2c(client, &edt_ft5x06_i2c_regmap_config);
  	if (IS_ERR(tsdata->regmap)) {
-@@ -1393,14 +1401,28 @@ static void edt_ft5x06_ts_remove(struct i2c_client *client)
+@@ -1400,9 +1408,27 @@ static void edt_ft5x06_ts_remove(struct
  {
  	struct edt_ft5x06_ts_data *tsdata = i2c_get_clientdata(client);
  
@@ -58,11 +63,8 @@ index a627ed3fd..ac2962703 100644
  	edt_ft5x06_ts_teardown_debugfs(tsdata);
  }
  
-+static void edt_ft5x06_resume_work(struct work_struct *work)
++static void edt_ft5x06_finish_resume(struct edt_ft5x06_ts_data *tsdata)
 +{
-+	struct edt_ft5x06_ts_data *tsdata =
-+		container_of(to_delayed_work(work), struct edt_ft5x06_ts_data, resume_work);
-+
 +	edt_ft5x06_restore_reg_parameters(tsdata);
 +	enable_irq(tsdata->client->irq);
 +
@@ -70,26 +72,37 @@ index a627ed3fd..ac2962703 100644
 +		dev_err(&tsdata->client->dev, "failed to re-enter factory mode after resume\n");
 +}
 +
- static int edt_ft5x06_ts_suspend(struct device *dev)
- {
++static void edt_ft5x06_resume_work(struct work_struct *work)
++{
++	struct edt_ft5x06_ts_data *tsdata =
++		container_of(to_delayed_work(work), struct edt_ft5x06_ts_data, resume_work);
++
++	edt_ft5x06_finish_resume(tsdata);
++}
++
+ /* In gesture mode, the controller only interrupts for a double tap */
+ static void edt_ft5x06_set_gesture_mode(struct edt_ft5x06_ts_data *tsdata,
+ 					bool enable)
+@@ -1436,9 +1462,18 @@ static int edt_ft5x06_ts_suspend(struct
  	struct i2c_client *client = to_i2c_client(dev);
  	struct edt_ft5x06_ts_data *tsdata = i2c_get_clientdata(client);
  	struct gpio_desc *reset_gpio = tsdata->reset_gpio;
 +	bool irq_still_off;
  	int ret;
  
- 	if (device_may_wakeup(dev))
-@@ -1409,6 +1431,9 @@ static int edt_ft5x06_ts_suspend(struct device *dev)
- 	if (tsdata->suspend_mode == EDT_PMODE_NOT_SUPPORTED)
- 		return 0;
- 
 +	/* A resume that never finished left the irq disabled: do not disable it twice. */
 +	irq_still_off = cancel_delayed_work_sync(&tsdata->resume_work);
 +
- 	/* Enter hibernate mode. */
- 	ret = regmap_write(tsdata->regmap, PMOD_REGISTER_OPMODE,
- 			   PMOD_REGISTER_HIBERNATE);
-@@ -1424,7 +1449,8 @@ static int edt_ft5x06_ts_suspend(struct device *dev)
+ 	if (device_may_wakeup(dev)) {
++		/* Gestures need the controller back up: finish that resume now. */
++		if (irq_still_off) {
++			msleep(300);
++			edt_ft5x06_finish_resume(tsdata);
++		}
+ 		edt_ft5x06_set_gesture_mode(tsdata, true);
+ 		return 0;
+ 	}
+@@ -1461,7 +1496,8 @@ static int edt_ft5x06_ts_suspend(struct
  	 * settings. Disable the irq to avoid adjusting each host till the
  	 * device is back in a full functional state.
  	 */
@@ -99,7 +112,7 @@ index a627ed3fd..ac2962703 100644
  
  	gpiod_set_value_cansleep(reset_gpio, 1);
  	usleep_range(1000, 2000);
-@@ -1483,13 +1509,7 @@ static int edt_ft5x06_ts_resume(struct device *dev)
+@@ -1522,13 +1558,7 @@ static int edt_ft5x06_ts_resume(struct d
  
  		usleep_range(1000, 2000);
  		gpiod_set_value_cansleep(reset_gpio, 0);

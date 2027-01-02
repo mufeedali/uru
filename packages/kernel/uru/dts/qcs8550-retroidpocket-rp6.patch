@@ -1,8 +1,7 @@
 diff --git a/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rp6.dts b/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rp6.dts
-index 6b53193a6..e85d537e0 100644
 --- a/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rp6.dts
 +++ b/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rp6.dts
-@@ -127,6 +127,19 @@ multi-ledl4 {
+@@ -114,6 +114,19 @@
  	};
  };
  
@@ -22,24 +21,7 @@ index 6b53193a6..e85d537e0 100644
  &gamepad {
  	axis-range = <1024>;
  };
-@@ -219,8 +232,14 @@ panel@0 {
- 		pinctrl-1 = <&dsi_p_rst_suspend>, <&dsi_p_te_suspend>;
- 		pinctrl-names = "default", "sleep";
- 
--		vddio-supply = <&vdd_disp_1v8>;
--		avdd-supply = <&vdd_disp_2v8>;
-+		/*
-+		 * The rails the driver switches, as in Retroid's own tree: unclaimed, the LDOs stayed up
-+		 * through display off and suspend on the bootloader's vote. vdd28's enable pin is unconfirmed.
-+		 */
-+		vdd-supply = <&vreg_l11b_1p2>;
-+		vddio-supply = <&vreg_l12b_1p8>;
-+		vci-supply = <&vreg_l13b_3p0>;
-+		vdd18-supply = <&vdd_disp_1v8>;
- 
- 		reset-gpios = <&tlmm 133 GPIO_ACTIVE_LOW>;
- 
-@@ -250,6 +269,30 @@ &mdss_dsi1 {
+@@ -248,6 +261,30 @@
      status = "disabled";
  };
  
@@ -70,7 +52,7 @@ index 6b53193a6..e85d537e0 100644
  &i2c0 {
  	htr3212l: led-controller@3c {
  		compatible = "heroic,htr3212";
-@@ -410,8 +453,9 @@ touchscreen@38 {
+@@ -408,8 +445,9 @@
  		vcc-supply = <&ts_avdd_3v0>;
  		iovcc-supply = <&ts_vddio_1v8>;
  
@@ -82,7 +64,7 @@ index 6b53193a6..e85d537e0 100644
  		pinctrl-names = "default", "sleep";
  
  		touchscreen-size-x = <1080>;
-@@ -441,3 +485,17 @@ &spk_amp_r {
+@@ -437,3 +475,17 @@
  &wcd938x {
  	qcom,ground-jack-type-normally-closed;
  };
@@ -95,7 +77,7 @@ index 6b53193a6..e85d537e0 100644
 +};
 +
 +/* No 11d scan offload, as on Retroid's Android: started after each resume, it never completed. */
-+&pcieport0 {
++&pcie0_port0 {
 +	wifi@0 {
 +		qcom,skip-11d-scan-offload;
 +	};

@@ -22,18 +22,17 @@ PCIE_T_PVPERL_MS when it is present. Without it nothing changes.
  1 file changed, 6 insertions(+), 1 deletion(-)
 
 diff --git a/drivers/pci/controller/dwc/pcie-qcom.c b/drivers/pci/controller/dwc/pcie-qcom.c
-index c1c0490fb..3f1829a4d 100644
 --- a/drivers/pci/controller/dwc/pcie-qcom.c
 +++ b/drivers/pci/controller/dwc/pcie-qcom.c
-@@ -292,6 +292,7 @@ struct qcom_pcie {
- 	struct list_head ports;
- 	struct gpio_desc *reset;
+@@ -332,6 +332,7 @@ struct qcom_pcie {
+ 	int global_irq;
  	bool use_pm_opp;
+ 	struct mutex reset_lock;
 +	unsigned int perst_delay_ms;
  };
  
  #define to_qcom_pcie(x)		dev_get_drvdata((x)->dev)
-@@ -318,7 +319,7 @@ static void qcom_pcie_perst_assert(struct qcom_pcie *pcie)
+@@ -360,7 +361,7 @@ static void qcom_pcie_perst_assert(struc
  static void qcom_pcie_perst_deassert(struct qcom_pcie *pcie)
  {
  	/* Ensure that PERST# has been asserted for at least 100 ms */
@@ -42,7 +41,7 @@ index c1c0490fb..3f1829a4d 100644
  	__qcom_pcie_perst_assert(pcie, false);
  }
  
-@@ -2134,6 +2135,10 @@ static int qcom_pcie_probe(struct platform_device *pdev)
+@@ -2330,6 +2331,10 @@ static int qcom_pcie_probe(struct platfo
  
  	pcie->cfg = pcie_cfg;
  

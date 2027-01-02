@@ -21,11 +21,7 @@
 2027-leds-htr3212-power-the-chip-up-on-first-use-not-at-resume.patch
 # USB and Type-C across sleep and aborted sleep.
 2021-usb-dwc3-qcom-leave-a-runtime-suspended-core-alone-after-an-aborted-suspend.patch
-2025-soc-qcom-pmic_glink-fix-device-access-from-worker-during-suspend.patch
 2026-usb-typec-ucsi-handle-connector-changes-once-tasks-are-thawed.patch
-# Internal mics (SoundWire highest port, tx-macro routes).
-2013-soundwire-qcom-allow-the-highest-numbered-port-to-be-allocated.patch
-2014-ASoC-codecs-lpass-tx-macro-fix-SWR_MIC10-11-routes-of-TX-SMIC-MUX0.patch
 # Headphone jack status controls are read-only (alsactl stops failing to restore them).
 2029-ASoC-codecs-wcd938x-make-the-jack-status-controls-read-only.patch
 # Crash log of a suspend that never comes back.

@@ -15,16 +15,15 @@ writes it, and a change at runtime is sent before the next brightness
 write while the panel is enabled. The register is volatile: every
 power-up runs the init again.
 
-Uru: on Armada's driver: writes go through vtdr6130_write, the runtime update keys on pinfo->ready and only touches panels whose init set WRCTRLD.
+Uru: on Armada's driver: writes go through vtdr6130_write, the runtime update runs after the driver's pinfo->ready check and only touches panels whose init set WRCTRLD.
 ---
  .../drm/panel/panel-visionox-vtdr6130-cog.c   | 30 ++++++++++++++++++-
  1 file changed, 29 insertions(+), 1 deletion(-)
 
 diff --git a/drivers/gpu/drm/panel/panel-visionox-vtdr6130-cog.c b/drivers/gpu/drm/panel/panel-visionox-vtdr6130-cog.c
-index 8fc78aa2f..a67c269bf 100644
 --- a/drivers/gpu/drm/panel/panel-visionox-vtdr6130-cog.c
 +++ b/drivers/gpu/drm/panel/panel-visionox-vtdr6130-cog.c
-@@ -33,6 +33,8 @@ struct panel_info {
+@@ -34,6 +34,8 @@ struct panel_info {
  
  	struct gpio_desc *reset_gpio;
  	struct regulator_bulk_data *supplies;
@@ -33,7 +32,7 @@ index 8fc78aa2f..a67c269bf 100644
  
  	/* A live frame-length write changes command page; keep other DCS out. */
  	struct mutex lock;
-@@ -168,10 +170,24 @@ static void vtdr6130_write(struct panel_info *pinfo,
+@@ -170,10 +172,24 @@ static void vtdr6130_write(struct panel_
  	vtdr6130_write(pinfo, ctx, data, ARRAY_SIZE(data)); \
  } while (0)
  
@@ -58,7 +57,7 @@ index 8fc78aa2f..a67c269bf 100644
  
  	int cur_mode = vtdr6130_get_current_mode(pinfo);
  	int cur_vrefresh = drm_mode_vrefresh(&pinfo->desc->modes[cur_mode]);
-@@ -180,7 +196,8 @@ static int vtdr6130_rp6_init_sequence(struct panel_info *pinfo)
+@@ -182,7 +198,8 @@ static int vtdr6130_rp6_init_sequence(st
      
  	vtdr6130_write_seq(pinfo, &dsi_ctx, 0x03, 0x01);
      vtdr6130_write_seq(pinfo, &dsi_ctx, 0x35, 0x00);
@@ -68,7 +67,7 @@ index 8fc78aa2f..a67c269bf 100644
      vtdr6130_write_seq(pinfo, &dsi_ctx, 0x51, 0x07, 0xFF);
  	vtdr6130_write_seq(pinfo, &dsi_ctx, 0x6F, 0x02);
  	vtdr6130_write_seq(pinfo, &dsi_ctx, 0x36, 0x02);
-@@ -823,12 +840,23 @@ static int vtdr6130_bl_update_status(struct backlight_device *bl)
+@@ -830,6 +847,7 @@ static int vtdr6130_bl_update_status(str
  	struct mipi_dsi_device *dsi = bl_get_data(bl);
  	struct panel_info *pinfo = mipi_dsi_get_drvdata(dsi);
  	u16 brightness = backlight_get_brightness(bl);
@@ -76,11 +75,12 @@ index 8fc78aa2f..a67c269bf 100644
  	int ret;
  
  	guard(mutex)(&pinfo->lock);
+@@ -840,6 +858,16 @@ static int vtdr6130_bl_update_status(str
  
  	dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
  
 +	/* Before the level, so this change already glides; only panels whose init sets WRCTRLD. */
-+	if (pinfo->ready && pinfo->wrctrld && pinfo->wrctrld != wrctrld[1]) {
++	if (pinfo->wrctrld && pinfo->wrctrld != wrctrld[1]) {
 +		struct mipi_dsi_multi_context ctx = { .dsi = dsi };
 +
 +		vtdr6130_write(pinfo, &ctx, wrctrld, sizeof(wrctrld));
