@@ -172,22 +172,32 @@ mod tests {
     /// A stand-in bootc that writes progress to the fd it's given, logs its
     /// arguments, and exits with `code`.
     fn fake_bootc(dir: &std::path::Path, code: i32) -> Tools {
-        use std::os::unix::fs::PermissionsExt;
+        use std::io::Write;
         let path = dir.join("bootc");
         let log = dir.join("args");
-        std::fs::write(
-            &path,
-            format!(
-                "#!/bin/sh\necho \"$@\" > {log}\nfd=${{3#--progress-fd=}}\nfor a in \"$@\"; do case $a in --progress-fd=*) fd=${{a#--progress-fd=}};; esac; done\n\
+        let script = format!(
+            "#!/bin/sh\necho \"$@\" > {log}\nfd=${{3#--progress-fd=}}\nfor a in \"$@\"; do case $a in --progress-fd=*) fd=${{a#--progress-fd=}};; esac; done\n\
                  eval \"exec 9>&$fd\"\n\
                  echo '{{\"type\":\"ProgressBytes\",\"task\":\"pulling\",\"bytes\":5,\"bytesTotal\":10}}' >&9\n\
                  echo '{{\"type\":\"ProgressSteps\",\"task\":\"staging\",\"steps\":3,\"stepsTotal\":3}}' >&9\n\
                  echo 'error: disk full' >&2\nexit {code}\n",
-                log = log.display()
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            log = log.display()
+        );
+        // A child writes the script: a write fd held by this process would be inherited by a
+        // concurrent test's fork, and exec'ing the script then fails with ETXTBSY.
+        let mut child = Command::new("sh")
+            .args(["-c", "cat > \"$0\" && chmod 755 \"$0\""])
+            .arg(&path)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(script.as_bytes())
+            .unwrap();
+        assert!(child.wait().unwrap().success());
         Tools {
             bootc: path,
             skopeo: "false".into(),
