@@ -95,6 +95,8 @@ for elf in \
     /usr/lib64/security/pam_oo7.so \
     /usr/bin/oo7-cli \
     /usr/bin/git-credential-oo7 \
+    /usr/bin/scx_loader \
+    /usr/bin/scxctl \
     /usr/lib64/libflutter_engine.so \
     /usr/lib64/libflutter_elinux_wayland.so \
     /usr/share/mechanix/mechanix-settings/mechanix_settings; do

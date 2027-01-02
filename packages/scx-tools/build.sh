@@ -20,7 +20,8 @@ cd "${src}"
 
 # The files upstream's xtask installs: fail if that list changes, so nfpm.yaml follows it.
 expected='configs/org.scx.Loader.conf configs/org.scx.Loader.policy configs/org.scx.Loader.xml configs/scx_loader.toml services/org.scx.Loader.service services/scx_loader.service'
-actual=$(sed -n 's/.*target = "\([^"]*\)".*/\1/p' crates/scx_loader/Cargo.toml | LC_ALL=C sort | xargs)
+actual=$(grep -v '^[[:space:]]*#' crates/scx_loader/Cargo.toml |
+    sed -n 's/.*target = "\([^"]*\)".*/\1/p' | LC_ALL=C sort | xargs)
 [[ "${actual}" == "${expected}" ]] || { echo "ERROR: scx_loader installs ${actual}" >&2; exit 1; }
 
 export CARGO_INCREMENTAL=0 CARGO_NET_RETRY=10

@@ -9,6 +9,7 @@ set -euxo pipefail
 stage=/build/packages/libssc
 # shellcheck source=/dev/null
 source "${stage}/PIN.env"
+mkdir -p /work
 bash /build/packages/lib/fetch-armada-recipe.sh "${REPO}" "${COMMIT}" libssc /work/recipe
 # shellcheck source=/dev/null
 source /work/recipe/BASE.env
