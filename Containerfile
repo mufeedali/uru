@@ -54,6 +54,8 @@ ARG MECHANIX_FLUTTER_ENGINE_REF
 ARG MECHANIX_SETTINGS_REF
 ARG USB_SIGNALLER_REF
 ARG IIO_SENSOR_PROXY_REF
+ARG STEAM_NOTIF_DAEMON_REF
+ARG SCX_TOOLS_REF
 
 FROM ${STEAM_BOOTSTRAP_REF} AS steam-bootstrap
 FROM ${FEX_REF} AS fex
@@ -103,6 +105,8 @@ FROM ${MECHANIX_FLUTTER_ENGINE_REF} AS mechanix-flutter-engine
 FROM ${MECHANIX_SETTINGS_REF} AS mechanix-settings
 FROM ${USB_SIGNALLER_REF} AS usb-signaller
 FROM ${IIO_SENSOR_PROXY_REF} AS iio-sensor-proxy
+FROM ${STEAM_NOTIF_DAEMON_REF} AS steam-notif-daemon
+FROM ${SCX_TOOLS_REF} AS scx-tools
 
 FROM docker.io/library/node:22-slim AS decky-build
 WORKDIR /build/armada-control
@@ -189,6 +193,8 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=mechanix-settings,source=/,target=/packages/mechanix-settings \
     --mount=type=bind,from=usb-signaller,source=/,target=/packages/usb-signaller \
     --mount=type=bind,from=iio-sensor-proxy,source=/,target=/packages/iio-sensor-proxy \
+    --mount=type=bind,from=steam-notif-daemon,source=/,target=/packages/steam-notif-daemon \
+    --mount=type=bind,from=scx-tools,source=/,target=/packages/scx-tools \
     --mount=type=cache,dst=/var/cache \
     --mount=type=cache,dst=/var/log \
     --mount=type=tmpfs,dst=/tmp \

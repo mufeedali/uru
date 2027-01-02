@@ -101,7 +101,6 @@ base_pkgs=(
 
     # Steam extras
     steam-devices
-    steam-notif-daemon
 )
 
 desktop_pkgs=(
@@ -178,10 +177,6 @@ desktop_pkgs=(
     google-noto-serif-vf-fonts
     jetbrains-mono-fonts
 )
-
-dnf5 -y install --refresh --nogpgcheck \
-    --repofrompath 'terra,https://repos.fyralabs.com/terra$releasever' \
-    terra-release
 
 dnf5 -y install --refresh --setopt=install_weak_deps=False \
     "${excludes[@]/#/--exclude=}" "${base_pkgs[@]}" "${desktop_pkgs[@]}"

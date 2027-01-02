@@ -34,6 +34,7 @@ armada_rpms=(
     /packages/armada-ssc/*.rpm
     /packages/armada-logos/*.rpm
     /packages/scx-scheds/scx-scheds-[0-9]*.rpm
+    /packages/scx-tools/scx-tools-[0-9]*.rpm
     /packages/dtbloader/dtbloader-*.rpm
     /packages/umtp-responder/umtp-responder-*.rpm
     /packages/mesa/mesa-*.fc45.armada.*.rpm

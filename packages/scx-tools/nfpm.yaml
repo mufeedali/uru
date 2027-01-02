@@ -1,0 +1,35 @@
+name: scx-tools
+arch: "${PKG_ARCH}"
+platform: linux
+version: "${PKG_VERSION}"
+release: "${PKG_RELEASE}"
+maintainer: "Uru"
+description: |
+  scx_loader, a D-Bus interface for managing sched_ext schedulers, and scxctl.
+homepage: https://github.com/sched-ext/scx-loader
+license: GPL-2.0-only
+provides:
+  - scxctl
+depends:
+  - scx-scheds
+contents:
+  - src: target/aarch64-unknown-linux-gnu/release/scx_loader
+    dst: /usr/bin/scx_loader
+    file_info: {mode: 0755}
+  - src: target/aarch64-unknown-linux-gnu/release/scxctl
+    dst: /usr/bin/scxctl
+    file_info: {mode: 0755}
+  - src: services/scx_loader.service
+    dst: /usr/lib/systemd/system/scx_loader.service
+  - src: services/org.scx.Loader.service
+    dst: /usr/share/dbus-1/system-services/org.scx.Loader.service
+  - src: configs/org.scx.Loader.conf
+    dst: /usr/share/dbus-1/system.d/org.scx.Loader.conf
+  - src: configs/org.scx.Loader.xml
+    dst: /usr/share/dbus-1/interfaces/org.scx.Loader.xml
+  - src: configs/org.scx.Loader.policy
+    dst: /usr/share/polkit-1/actions/org.scx.Loader.policy
+  - src: configs/scx_loader.toml
+    dst: /usr/share/scx_loader/config.toml
+  - src: LICENSE
+    dst: /usr/share/licenses/scx-tools/LICENSE

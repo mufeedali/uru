@@ -24,12 +24,13 @@ All 28 stages resolved by `scripts/resolve-armada-refs.sh` are `ARMADA-TEMP`; `k
 | `gamescope-session`, `gamescope-session-steam` | Game Mode session files | `UPSTREAM-BUILD` |
 | `protontricks` | Prefix helper | `UPSTREAM-BUILD` or `DROP` |
 | `inputplumber` | Controller daemon | Uru stage (`packages/inputplumber`): Armada's recipe + motion sources paused while unused |
-| `libssc` | Sensor core client library | Uru stage (`packages/libssc`): Armada's recipe + NO_WAKEUP delivery |
+| `libssc` | Sensor core client library | Uru stage (`packages/libssc`): Armada's recipe (Terra's spec from git, built with rpmbuild) + NO_WAKEUP delivery |
 | `hexagonrpc`, `fastrpc` | Sensor/cDSP stack | `UPSTREAM-BUILD`; RP6 data `OWN` |
 | (Fedora) `iio-sensor-proxy` | Sensor D-Bus service | Uru stage (`packages/iio-sensor-proxy`): Fedora 45's 3.9 rebuilt with SSC support, so the accelerometer reaches rotation |
 | `steamos-manager` | SteamOS session/power D-Bus | Uru stage `packages/steamos-manager`: Armada's recipe at the pin, its wpa_supplicant pin replaced by never switching the Wi-Fi backend |
 | `networkmanager`, `wpa_supplicant`, `wireplumber` | Suspend/audio patches; wpa_supplicant unused since Uru's Wi-Fi backend is iwd (Uru stage `packages/iwd`) | `UPSTREAM-BUILD`/Fedora + minimal patches; `wpa_supplicant` → `DROP` |
-| `scx-scheds` | Scheduler binaries | `UPSTREAM-BUILD` or `DROP` |
+| `scx-scheds` | Scheduler binaries | `UPSTREAM-BUILD` or `DROP`; its `scx-tools` dependency is a Uru stage (`packages/scx-tools`, upstream scx-loader) |
+| (Terra) `steam-notif-daemon` | Steam notifications in Game Mode | Uru stage (`packages/steam-notif-daemon`) from upstream; Uru installs nothing from Terra |
 | `jupiter-hw-support` | Storage/system helpers | trim to RP6 `OWN` or `DROP` |
 | `mesa-android` | Waydroid vendor Mesa | `UPSTREAM-BUILD` or `DROP` |
 | `lepton` | Steam Android compatibility | `UPSTREAM-BUILD` or `DROP` |

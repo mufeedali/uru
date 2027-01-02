@@ -209,6 +209,22 @@ RUN bash /build/packages/libssc/build.sh
 FROM scratch AS libssc
 COPY --from=libssc-build /work/out/ /rpms/
 
+# steam-notif-daemon (Steam's notification daemon for the Game Mode session, from upstream)
+FROM ${BASE_IMAGE} AS steam-notif-daemon-build
+COPY steam-notif-daemon /build/packages/steam-notif-daemon
+RUN bash /build/packages/steam-notif-daemon/build.sh
+
+FROM scratch AS steam-notif-daemon
+COPY --from=steam-notif-daemon-build /work/out/ /
+
+# scx-tools (scx_loader and scxctl from upstream scx-loader; Armada's scx-scheds requires it)
+FROM rust-base AS scx-tools-build
+COPY scx-tools /build/packages/scx-tools
+RUN bash /build/packages/scx-tools/build.sh
+
+FROM scratch AS scx-tools
+COPY --from=scx-tools-build /work/out/ /
+
 # iio-sensor-proxy (Fedora's spec on upstream 3.9, with libssc and patches/)
 FROM ${BASE_IMAGE} AS iio-sensor-proxy-build
 COPY --from=libssc-build /work/out/ /libssc/

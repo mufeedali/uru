@@ -2,7 +2,8 @@
 set -euxo pipefail
 
 # ---------------------------------------------------------------------------
-# 1. Uru's own Fedora 45 package stages (Mechanix, audio topology, iwd, LEDs, USB gadget, sensors)
+# 1. Uru's own Fedora 45 package stages (Mechanix, audio topology, iwd, LEDs, USB gadget, sensors, Steam
+#    notifications)
 # ---------------------------------------------------------------------------
 dnf5 -y install --setopt=install_weak_deps=False \
     /packages/mechanix-comp/*.rpm \
@@ -17,7 +18,8 @@ dnf5 -y install --setopt=install_weak_deps=False \
     /packages/uru-leds/*.rpm \
     /packages/uru-update/*.rpm \
     /packages/usb-signaller/*.rpm \
-    /packages/iio-sensor-proxy/*.rpm
+    /packages/iio-sensor-proxy/*.rpm \
+    /packages/steam-notif-daemon/*.rpm
 
 mxpin_stat=$(stat -c '%U:%G %a' /usr/libexec/mechanix/mxpin)
 if [[ "${mxpin_stat}" != "mxpin:root 4555" ]]; then
