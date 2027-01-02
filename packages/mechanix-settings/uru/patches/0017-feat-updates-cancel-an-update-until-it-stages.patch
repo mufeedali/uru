@@ -1,0 +1,315 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mufeed Ali <me@mufeed.dev>
+Date: Sat, 2 Jan 2027 15:00:13 +0530
+Subject: [PATCH 17/17] feat(updates): cancel an update until it stages
+
+The update service gained Cancel and CanCancel. Offer a Cancel row while the update can still be stopped, and mark the actions disabled while busy: without enabled: false, MechanixListTile drew them at full strength.
+---
+ lib/features/updates/blocs/updates_bloc.dart  |  5 ++
+ lib/features/updates/data/update_service.dart |  2 +
+ lib/features/updates/data/updates.dart        |  5 ++
+ .../updates/data/updates_repository.dart      |  4 ++
+ .../updates/presentation/updates_screen.dart  | 11 ++++
+ lib/l10n/app_en.arb                           |  1 +
+ lib/l10n/app_localizations.dart               |  6 ++
+ lib/l10n/app_localizations_en.dart            |  3 +
+ test/features/updates/updates_test.dart       | 60 ++++++++++++++++++-
+ 9 files changed, 96 insertions(+), 1 deletion(-)
+
+diff --git a/lib/features/updates/blocs/updates_bloc.dart b/lib/features/updates/blocs/updates_bloc.dart
+index a5f9dd9..bb52788 100644
+--- a/lib/features/updates/blocs/updates_bloc.dart
++++ b/lib/features/updates/blocs/updates_bloc.dart
+@@ -24,6 +24,10 @@ class UpdatesInstallRequested extends UpdatesEvent {
+   const UpdatesInstallRequested();
+ }
+ 
++class UpdatesCancelRequested extends UpdatesEvent {
++  const UpdatesCancelRequested();
++}
++
+ class UpdatesChannelSelected extends UpdatesEvent {
+   final String tag;
+   const UpdatesChannelSelected(this.tag);
+@@ -82,6 +86,7 @@ class UpdatesBloc extends Bloc<UpdatesEvent, UpdatesState> {
+     on<UpdatesStarted>(_onStarted);
+     on<UpdatesCheckRequested>((e, emit) => _act(emit, _repository.check));
+     on<UpdatesInstallRequested>((e, emit) => _act(emit, _repository.update));
++    on<UpdatesCancelRequested>((e, emit) => _act(emit, _repository.cancel));
+     on<UpdatesChannelSelected>(
+       (e, emit) => _act(emit, () => _repository.setChannel(e.tag)),
+     );
+diff --git a/lib/features/updates/data/update_service.dart b/lib/features/updates/data/update_service.dart
+index badd38d..27514db 100644
+--- a/lib/features/updates/data/update_service.dart
++++ b/lib/features/updates/data/update_service.dart
+@@ -44,6 +44,7 @@ class UpdateService {
+       state: s('State').isEmpty ? 'idle' : s('State'),
+       progress: (p['Progress'] as DBusDouble?)?.value ?? 0,
+       phase: s('Phase'),
++      canCancel: b('CanCancel'),
+       channel: s('Channel'),
+       channels: channels,
+       bootedVersion: s('BootedVersion'),
+@@ -87,6 +88,7 @@ class UpdateService {
+ 
+   Future<void> check() => _call('Check', const [], DBusSignature('bs'));
+   Future<void> update() => _call('Update');
++  Future<void> cancel() => _call('Cancel');
+   Future<void> setChannel(String tag) => _call('SetChannel', [DBusString(tag)]);
+   Future<void> rollback() => _call('Rollback');
+ 
+diff --git a/lib/features/updates/data/updates.dart b/lib/features/updates/data/updates.dart
+index 59510f1..67bbe93 100644
+--- a/lib/features/updates/data/updates.dart
++++ b/lib/features/updates/data/updates.dart
+@@ -8,6 +8,9 @@ class Updates extends Equatable {
+ 
+   /// `downloading`, `importing` or `staging`, during an update.
+   final String phase;
++
++  /// Whether the running update can still be cancelled: until it stages.
++  final bool canCancel;
+   final String channel;
+ 
+   /// Tag and name of each channel offered.
+@@ -29,6 +32,7 @@ class Updates extends Equatable {
+     this.state = 'idle',
+     this.progress = 0,
+     this.phase = '',
++    this.canCancel = false,
+     this.channel = '',
+     this.channels = const [],
+     this.bootedVersion = '',
+@@ -51,6 +55,7 @@ class Updates extends Equatable {
+     state,
+     progress,
+     phase,
++    canCancel,
+     channel,
+     channels,
+     bootedVersion,
+diff --git a/lib/features/updates/data/updates_repository.dart b/lib/features/updates/data/updates_repository.dart
+index c1b92a2..96ee929 100644
+--- a/lib/features/updates/data/updates_repository.dart
++++ b/lib/features/updates/data/updates_repository.dart
+@@ -8,6 +8,7 @@ abstract class UpdatesRepository {
+   Future<Updates?> read();
+   Future<void> check();
+   Future<void> update();
++  Future<void> cancel();
+   Future<void> setChannel(String tag);
+   Future<void> rollback();
+   Future<void> restart();
+@@ -40,6 +41,9 @@ class UpdatesRepositoryImpl implements UpdatesRepository {
+   @override
+   Future<void> update() => _service.update();
+ 
++  @override
++  Future<void> cancel() => _service.cancel();
++
+   @override
+   Future<void> setChannel(String tag) => _service.setChannel(tag);
+ 
+diff --git a/lib/features/updates/presentation/updates_screen.dart b/lib/features/updates/presentation/updates_screen.dart
+index e86eb65..4bbac60 100644
+--- a/lib/features/updates/presentation/updates_screen.dart
++++ b/lib/features/updates/presentation/updates_screen.dart
+@@ -139,6 +139,13 @@ class UpdatesScreen extends StatelessWidget {
+                       padding: const EdgeInsets.symmetric(horizontal: 24),
+                       child: LinearProgressIndicator(value: u.progress),
+                     ),
++                  if (u.canCancel)
++                    MechanixListTile(
++                      key: const ValueKey('updates_cancel'),
++                      contentPadding: _tilePadding,
++                      labelText: l10n.updatesCancel,
++                      onTap: () => bloc.add(const UpdatesCancelRequested()),
++                    ),
+                   if (u.restartPending)
+                     MechanixListTile(
+                       key: const ValueKey('updates_restart'),
+@@ -151,6 +158,7 @@ class UpdatesScreen extends StatelessWidget {
+                       key: const ValueKey('updates_install'),
+                       contentPadding: _tilePadding,
+                       labelText: l10n.updatesInstall,
++                      enabled: !u.busy,
+                       onTap: u.busy
+                           ? null
+                           : () => bloc.add(const UpdatesInstallRequested()),
+@@ -159,6 +167,7 @@ class UpdatesScreen extends StatelessWidget {
+                     key: const ValueKey('updates_check'),
+                     contentPadding: _tilePadding,
+                     labelText: l10n.updatesCheck,
++                    enabled: !u.busy,
+                     onTap: u.busy
+                         ? null
+                         : () => bloc.add(const UpdatesCheckRequested()),
+@@ -168,6 +177,7 @@ class UpdatesScreen extends StatelessWidget {
+                       key: const ValueKey('updates_channel'),
+                       contentPadding: _tilePadding,
+                       labelText: l10n.updatesChannel,
++                      enabled: !u.busy,
+                       onTap: u.busy ? null : () => _pickChannel(context, u),
+                       trailingWidgets: [
+                         Text(
+@@ -183,6 +193,7 @@ class UpdatesScreen extends StatelessWidget {
+                       key: const ValueKey('updates_rollback'),
+                       contentPadding: _tilePadding,
+                       labelText: l10n.updatesRollback(u.rollbackVersion),
++                      enabled: !u.busy,
+                       onTap: u.busy
+                           ? null
+                           : () => bloc.add(const UpdatesRollbackRequested()),
+diff --git a/lib/l10n/app_en.arb b/lib/l10n/app_en.arb
+index d7b9be3..deb0a50 100644
+--- a/lib/l10n/app_en.arb
++++ b/lib/l10n/app_en.arb
+@@ -803,6 +803,7 @@
+   "updatesRestart": "Restart now",
+   "updatesInstall": "Download and install",
+   "updatesCheck": "Check for updates",
++  "updatesCancel": "Cancel the update",
+   "updatesChannel": "Channel",
+   "updatesChannelHint": "Which builds to follow. The next update moves to it.",
+   "updatesNotAuthorized": "The update was not allowed.",
+diff --git a/lib/l10n/app_localizations.dart b/lib/l10n/app_localizations.dart
+index 2ef48d6..6f7141f 100644
+--- a/lib/l10n/app_localizations.dart
++++ b/lib/l10n/app_localizations.dart
+@@ -2380,6 +2380,12 @@ abstract class AppLocalizations {
+   /// **'Check for updates'**
+   String get updatesCheck;
+ 
++  /// No description provided for @updatesCancel.
++  ///
++  /// In en, this message translates to:
++  /// **'Cancel the update'**
++  String get updatesCancel;
++
+   /// No description provided for @updatesChannel.
+   ///
+   /// In en, this message translates to:
+diff --git a/lib/l10n/app_localizations_en.dart b/lib/l10n/app_localizations_en.dart
+index 7f35345..ce5174d 100644
+--- a/lib/l10n/app_localizations_en.dart
++++ b/lib/l10n/app_localizations_en.dart
+@@ -1263,6 +1263,9 @@ class AppLocalizationsEn extends AppLocalizations {
+   @override
+   String get updatesCheck => 'Check for updates';
+ 
++  @override
++  String get updatesCancel => 'Cancel the update';
++
+   @override
+   String get updatesChannel => 'Channel';
+ 
+diff --git a/test/features/updates/updates_test.dart b/test/features/updates/updates_test.dart
+index 23e2f85..9225a44 100644
+--- a/test/features/updates/updates_test.dart
++++ b/test/features/updates/updates_test.dart
+@@ -13,6 +13,7 @@ import 'package:mechanix_settings/features/updates/data/updates_repository.dart'
+ import 'package:mechanix_settings/features/updates/presentation/updates_screen.dart';
+ import 'package:mechanix_settings/l10n/app_localizations.dart';
+ import 'package:mocktail/mocktail.dart';
++import 'package:widgets/widgets.dart';
+ 
+ /// The update service: properties, Check, and refused changes.
+ class FakeUpdateService extends DBusObject {
+@@ -23,6 +24,7 @@ class FakeUpdateService extends DBusObject {
+     'State': const DBusString('idle'),
+     'Progress': const DBusDouble(0),
+     'Phase': const DBusString(''),
++    'CanCancel': const DBusBoolean(true),
+     'Channel': const DBusString('testing'),
+     'Channels': DBusArray(DBusSignature('(ss)'), [
+       DBusStruct([const DBusString('stable'), const DBusString('Stable')]),
+@@ -62,6 +64,8 @@ class FakeUpdateService extends DBusObject {
+         return DBusMethodErrorResponse.accessDenied('not granted');
+       case 'Rollback':
+         return DBusMethodErrorResponse.failed('busy: updating');
++      case 'Cancel':
++        return DBusMethodSuccessResponse();
+     }
+     return DBusMethodErrorResponse.unknownMethod();
+   }
+@@ -98,6 +102,9 @@ void main() {
+       expect(u.channels, [('stable', 'Stable'), ('testing', 'Testing')]);
+       expect(u.lastChecked, isNull);
+       expect(u.restartPending, isFalse);
++      expect(u.canCancel, isTrue);
++      await UpdateService(client).cancel();
++      expect(fake.calls, contains('Cancel'));
+     });
+ 
+     test('checks, and reports refusals and busy', () async {
+@@ -206,8 +213,10 @@ void main() {
+   });
+ 
+   group('UpdatesScreen', () {
++    late MockUpdatesBloc bloc;
++
+     Future<AppLocalizations> pump(WidgetTester tester, Updates u) async {
+-      final bloc = MockUpdatesBloc();
++      bloc = MockUpdatesBloc();
+       when(() => bloc.state).thenReturn(UpdatesState(loaded: true, updates: u));
+       await tester.pumpWidget(
+         MaterialApp(
+@@ -268,5 +277,54 @@ void main() {
+       );
+       expect(bar.value, 0.3);
+     });
++
++    testWidgets('a cancellable update offers to cancel it', (tester) async {
++      await pump(
++        tester,
++        const Updates(
++          bootedVersion: 'v1',
++          state: 'updating',
++          phase: 'downloading',
++          progress: 0.3,
++          canCancel: true,
++          updateAvailable: true,
++        ),
++      );
++      await tester.tap(find.byKey(const ValueKey('updates_cancel')));
++      verify(() => bloc.add(const UpdatesCancelRequested())).called(1);
++    });
++
++    testWidgets('a staging update cannot be cancelled', (tester) async {
++      await pump(
++        tester,
++        const Updates(
++          bootedVersion: 'v1',
++          state: 'updating',
++          phase: 'staging',
++          progress: 0.9,
++        ),
++      );
++      expect(find.byKey(const ValueKey('updates_cancel')), findsNothing);
++    });
++
++    testWidgets('actions show as disabled while busy', (tester) async {
++      await pump(
++        tester,
++        const Updates(
++          bootedVersion: 'v1',
++          state: 'updating',
++          updateAvailable: true,
++          rollbackVersion: 'v0',
++        ),
++      );
++      for (final key in [
++        'updates_install',
++        'updates_check',
++        'updates_rollback',
++      ]) {
++        final tile = tester.widget<MechanixListTile>(find.byKey(ValueKey(key)));
++        expect(tile.enabled, isFalse, reason: key);
++      }
++    });
+   });
+ }
+-- 
+2.98.0
+

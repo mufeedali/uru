@@ -16,7 +16,7 @@ use zbus::{Connection, fdo, interface};
 
 use uru_update::channels::{self, Channel};
 use uru_update::status::Host;
-use uru_update::tools::Tools;
+use uru_update::tools::{Cancel, Tools};
 use uru_update::{
     BUS_NAME, OBJECT_PATH, POLKIT_ACTION, current_channel, followed, switch_target,
     update_available, valid_channel,
@@ -72,10 +72,19 @@ struct Snapshot {
 
 struct Shared {
     tools: Tools,
+    /// Stops a running update.
+    cancel: Cancel,
     channels: Vec<Channel>,
     /// Where the chosen channel is kept.
     state_dir: PathBuf,
     snapshot: Mutex<Snapshot>,
+}
+
+impl Snapshot {
+    /// An update can stop until it stages: nothing the next boot runs has changed before then.
+    fn can_cancel(&self) -> bool {
+        self.state == "updating" && matches!(self.phase, "" | "downloading" | "importing")
+    }
 }
 
 impl Shared {
@@ -118,6 +127,8 @@ impl Update {
             return Err(fdo::Error::Failed(format!("busy: {}", s.state)));
         }
         s.state = state;
+        // Under the same lock as Cancel, so a new update never drops a request meant for it.
+        self.shared.cancel.reset();
         s.progress = 0.0;
         s.phase = "";
         s.last_error.clear();
@@ -170,6 +181,7 @@ impl Update {
         self.state_changed(e).await?;
         self.progress_changed(e).await?;
         self.phase_changed(e).await?;
+        self.can_cancel_changed(e).await?;
         self.channel_changed(e).await?;
         self.image_changed(e).await?;
         self.booted_version_changed(e).await?;
@@ -224,6 +236,12 @@ impl Update {
     }
 
     /// An update's phase: `downloading`, `importing` or `staging`.
+    /// Whether `Cancel` can stop the running update: until it stages.
+    #[zbus(property)]
+    fn can_cancel(&self) -> bool {
+        self.shared.lock().can_cancel()
+    }
+
     #[zbus(property)]
     fn phase(&self) -> String {
         self.shared.lock().phase.to_string()
@@ -350,32 +368,61 @@ impl Update {
                     let s = shared.lock();
                     switch_target(&s.host, &s.channel)
                 };
-                shared.tools.update(target.as_deref(), |fraction, phase| {
-                    {
-                        let mut s = shared.lock();
-                        s.progress = fraction;
-                        s.phase = phase.as_str();
-                    }
-                    zbus::block_on(async {
-                        let me = iface.get().await;
-                        let _ = me.progress_changed(iface.signal_emitter()).await;
-                        let _ = me.phase_changed(iface.signal_emitter()).await;
-                    });
-                })?;
+                shared
+                    .tools
+                    .update(target.as_deref(), &shared.cancel, |fraction, phase| {
+                        {
+                            let mut s = shared.lock();
+                            s.progress = fraction;
+                            s.phase = phase.as_str();
+                        }
+                        zbus::block_on(async {
+                            let me = iface.get().await;
+                            let _ = me.progress_changed(iface.signal_emitter()).await;
+                            let _ = me.phase_changed(iface.signal_emitter()).await;
+                            let _ = me.can_cancel_changed(iface.signal_emitter()).await;
+                        });
+                    })?;
                 shared.refresh()?;
                 let mut s = shared.lock();
                 s.update_available = false;
                 s.available_version.clear();
                 Ok(())
             })();
+            // A cancelled update is no failure: the page goes back to offering it.
+            let cancelled = result.is_err() && shared.cancel.requested();
+            let result = if cancelled {
+                Err("cancelled".to_string())
+            } else {
+                result
+            };
             zbus::block_on(async {
                 let ok = result.is_ok();
                 let message = result.as_ref().err().cloned().unwrap_or_default();
-                iface.get().await.end(result);
+                iface
+                    .get()
+                    .await
+                    .end(if cancelled { Ok(()) } else { result });
                 emit(&iface).await;
                 let _ = Update::finished(iface.signal_emitter(), "update", ok, &message).await;
             });
         });
+        Ok(())
+    }
+
+    /// Stop the running update before it stages; `Finished` then reports it
+    /// as `cancelled`.
+    async fn cancel(
+        &self,
+        #[zbus(connection)] conn: &Connection,
+        #[zbus(header)] hdr: Header<'_>,
+    ) -> fdo::Result<()> {
+        Self::authorize(conn, &hdr).await?;
+        let s = self.shared.lock();
+        if !s.can_cancel() {
+            return Err(fdo::Error::Failed("no update to cancel".into()));
+        }
+        self.shared.cancel.request();
         Ok(())
     }
 
@@ -452,6 +499,7 @@ fn main() -> ExitCode {
     ]);
     let shared = Arc::new(Shared {
         tools: Tools::default(),
+        cancel: Cancel::default(),
         channels,
         state_dir,
         snapshot: Mutex::new(Snapshot {

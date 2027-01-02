@@ -105,7 +105,7 @@ Kernel patches live in `packages/kernel/uru/` (listed in its `series`), other pa
 ## Carried patches (features)
 
 - **Settings pages:** Lighting (`0001`, `0003`), lock-screen PIN (`0008`), Performance (`0009`),
-  Controller (`0010`), Developer (`0011`), Sleep (`0012`), Smooth motion (`0013`), Updates (`0014`).
+  Controller (`0010`), Developer (`0011`), Sleep (`0012`), Smooth motion (`0013`), Updates (`0014`, with Cancel in `0017`).
   `0002` resolves the lockfile for the pinned Flutter.
 - **mechanix-comp:** `output.refresh`, a configurable refresh rate applied live. `0001`.
 - **mechanix-launcher:** `mxpind`, a polkit-gated D-Bus service to set one's own lock-screen PIN.

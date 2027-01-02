@@ -10,6 +10,7 @@ Properties (all emit changes):
 
 - `State` (s): `idle`, `checking`, `updating` or `rolling-back`.
 - `Progress` (d, 0 to 1) and `Phase` (s: `downloading`, `importing`, `staging`) during an update.
+  `CanCancel` (b): whether `Cancel` can stop it, true until it stages.
 - `Image` (s): the repository followed. `Channel` (s): the tag the next update follows.
   `Channels` (a(ss)): tag and name of each offered channel.
 - `BootedVersion`, `StagedVersion` (the next boot's, after an update), `RollbackVersion` (s),
@@ -25,11 +26,15 @@ Methods:
 - `Update()`: downloads and stages the channel's image (`bootc upgrade`, or `bootc switch` when the
   channel changed), returning at once; `Progress` follows it from `--progress-fd` (downloading to
   0.6, importing to 0.8, staging to 1) and `Finished` ends it. A restart applies it.
+- `Cancel()`: stop the running update while `CanCancel`: bootc and the image proxy it started
+  (one process group) get SIGTERM. Nothing the next boot runs has changed before staging, and the
+  next `Update()` downloads again. `Finished` reports it as not ok with the message `cancelled`,
+  and `LastError` stays empty.
 - `SetChannel(s tag)`: follow another channel from the next update on.
 - `Rollback()`: boot the previous version next time (`bootc rollback`).
 - Signal `Finished(s operation, b ok, s message)`.
 
-`Update`, `SetChannel` and `Rollback` need the polkit action `dev.mufeed.Uru.update` (granted to the
+`Update`, `Cancel`, `SetChannel` and `Rollback` need the polkit action `dev.mufeed.Uru.update` (granted to the
 active local session).
 
 ## Channels
